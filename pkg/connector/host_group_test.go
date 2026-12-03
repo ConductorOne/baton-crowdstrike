@@ -133,8 +133,8 @@ func TestBuildPerformGroupActionBody(t *testing.T) {
 	if got := body.ActionParameters[0].Name; got == nil || *got != "filter" {
 		t.Errorf("ActionParameters[0].Name = %v, want filter", got)
 	}
-	if got := body.ActionParameters[0].Value; got == nil || *got != "device_id:'" + validAID + "'" {
-		t.Errorf("ActionParameters[0].Value = %v, want device_id:'" + validAID + "'", got)
+	if got := body.ActionParameters[0].Value; got == nil || *got != "device_id:'"+validAID+"'" {
+		t.Errorf("ActionParameters[0].Value = %v, want device_id:'"+validAID+"'", got)
 	}
 }
 
@@ -163,8 +163,8 @@ func TestHostGroup_Grant_PerformGroupActionParams(t *testing.T) {
 	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
 		t.Errorf("Body.Ids = %v, want [g1]", body)
 	}
-	if len(body.ActionParameters) != 1 || *body.ActionParameters[0].Value != "device_id:'" + validAID + "'" {
-		t.Errorf("Body.ActionParameters = %v, want filter device_id:'" + validAID + "'", body.ActionParameters)
+	if len(body.ActionParameters) != 1 || *body.ActionParameters[0].Value != "device_id:'"+validAID+"'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'"+validAID+"'", body.ActionParameters)
 	}
 
 	// Conflict on duplicate add maps to GrantAlreadyExists, nil error.
@@ -429,8 +429,8 @@ func TestHostGroup_Revoke_PerformGroupActionParams(t *testing.T) {
 	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
 		t.Errorf("Body.Ids = %v, want [g1]", body)
 	}
-	if len(body.ActionParameters) != 1 || body.ActionParameters[0].Name == nil || *body.ActionParameters[0].Name != "filter" || body.ActionParameters[0].Value == nil || *body.ActionParameters[0].Value != "device_id:'" + validAID + "'" {
-		t.Errorf("Body.ActionParameters = %v, want filter device_id:'" + validAID + "'", body.ActionParameters)
+	if len(body.ActionParameters) != 1 || body.ActionParameters[0].Name == nil || *body.ActionParameters[0].Name != "filter" || body.ActionParameters[0].Value == nil || *body.ActionParameters[0].Value != "device_id:'"+validAID+"'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'"+validAID+"'", body.ActionParameters)
 	}
 }
 
