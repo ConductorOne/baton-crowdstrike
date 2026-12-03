@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/conductorone/baton-sdk/pkg/pagination"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
+	codes "google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/crowdstrike/gofalcon/falcon/client/host_group"
@@ -23,15 +26,20 @@ type fakeHostGroupClient struct {
 	actionCalls        int
 	memberCalls        int
 	combinedGroupCalls int
+
+	combinedGroupsParams *host_group.QueryCombinedHostGroupsParams
+	membersParams        *host_group.QueryCombinedGroupMembersParams
 }
 
 func (f *fakeHostGroupClient) QueryCombinedHostGroups(params *host_group.QueryCombinedHostGroupsParams, opts ...host_group.ClientOption) (*host_group.QueryCombinedHostGroupsOK, error) {
 	f.combinedGroupCalls++
+	f.combinedGroupsParams = params
 	return f.combinedGroups, f.combinedGroupsErr
 }
 
 func (f *fakeHostGroupClient) QueryCombinedGroupMembers(params *host_group.QueryCombinedGroupMembersParams, opts ...host_group.ClientOption) (*host_group.QueryCombinedGroupMembersOK, error) {
 	f.memberCalls++
+	f.membersParams = params
 	return f.members, f.membersErr
 }
 
@@ -44,6 +52,8 @@ func (f *fakeHostGroupClient) PerformGroupAction(params *host_group.PerformGroup
 	return host_group.NewPerformGroupActionOK(), nil
 }
 
+// hgPayload builds a combined-host-groups response with NO meta block,
+// exercising the Payload.Meta == nil pagination tail.
 func hgPayload(hgs ...*models.HostGroupsHostGroupV1) *host_group.QueryCombinedHostGroupsOK {
 	ok := host_group.NewQueryCombinedHostGroupsOK()
 	ok.Payload = &models.HostGroupsRespV1{Resources: hgs}
@@ -180,6 +190,8 @@ func TestHostGroup_GrantRevoke_Guards(t *testing.T) {
 
 	if _, err := h.Grant(context.Background(), userPrincipal, hgEntitlement("g1")); err == nil {
 		t.Error("grant with user principal: want InvalidArgument error, got nil")
+	} else if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("grant with user principal: code = %s, want InvalidArgument", status.Code(err))
 	}
 	if fake.actionCalls != 0 {
 		t.Errorf("grant with user principal: %d upstream calls, want 0", fake.actionCalls)
@@ -190,13 +202,15 @@ func TestHostGroup_GrantRevoke_Guards(t *testing.T) {
 	}.Build()
 	if _, err := h.Grant(context.Background(), noExternal, hgEntitlement("g1")); err == nil || !strings.Contains(err.Error(), "external id") {
 		t.Errorf("grant with nil external id: want 'external id' error, got %v", err)
+	} else if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("grant with nil external id: code = %s, want InvalidArgument", status.Code(err))
 	}
 	if fake.actionCalls != 0 {
 		t.Errorf("grant with nil external id: %d upstream calls, want 0", fake.actionCalls)
 	}
 
 	if _, err := h.Revoke(context.Background(), v2.Grant_builder{
-		Principal:  userPrincipal,
+		Principal:   userPrincipal,
 		Entitlement: hgEntitlement("g1"),
 	}.Build()); err == nil {
 		t.Error("revoke with user principal: want InvalidArgument error, got nil")
@@ -208,6 +222,8 @@ func TestHostGroup_GrantRevoke_Guards(t *testing.T) {
 	grantNoExternal := v2.Grant_builder{Principal: noExternal, Entitlement: hgEntitlement("g1")}.Build()
 	if _, err := h.Revoke(context.Background(), grantNoExternal); err == nil || !strings.Contains(err.Error(), "external id") {
 		t.Errorf("revoke with nil external id: want 'external id' error, got %v", err)
+	} else if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("revoke with nil external id: code = %s, want InvalidArgument", status.Code(err))
 	}
 	if fake.actionCalls != 0 {
 		t.Errorf("revoke with nil external id: %d upstream calls, want 0", fake.actionCalls)
@@ -220,7 +236,7 @@ func TestHostGroup_Revoke_NotFound(t *testing.T) {
 	h.client = fake
 
 	annos, err := h.Revoke(context.Background(), v2.Grant_builder{
-		Principal:  devicePrincipal("d1"),
+		Principal:   devicePrincipal("d1"),
 		Entitlement: hgEntitlement("g1"),
 	}.Build())
 	if err != nil {
@@ -344,4 +360,108 @@ func TestPagination_Tokens(t *testing.T) {
 
 	// device.List shares the same skeleton; see device_test.go for the
 	// two-phase variant.
+}
+
+func TestHostGroup_Revoke_PerformGroupActionParams(t *testing.T) {
+	fake := &fakeHostGroupClient{}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	if _, err := h.Revoke(context.Background(), v2.Grant_builder{
+		Principal:   devicePrincipal("d1"),
+		Entitlement: hgEntitlement("g1"),
+	}.Build()); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if fake.actionParams == nil {
+		t.Fatal("revoke: no upstream PerformGroupAction call recorded")
+	}
+	if fake.actionParams.ActionName != "remove-hosts" {
+		t.Errorf("ActionName = %q, want remove-hosts", fake.actionParams.ActionName)
+	}
+	if fake.actionParams.DisableHostnameCheck == nil || !*fake.actionParams.DisableHostnameCheck {
+		t.Errorf("DisableHostnameCheck = %v, want true", fake.actionParams.DisableHostnameCheck)
+	}
+	body := fake.actionParams.Body
+	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
+		t.Errorf("Body.Ids = %v, want [g1]", body)
+	}
+	if len(body.ActionParameters) != 1 || body.ActionParameters[0].Name == nil || *body.ActionParameters[0].Name != "filter" || body.ActionParameters[0].Value == nil || *body.ActionParameters[0].Value != "device_id:'d1'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'d1'", body.ActionParameters)
+	}
+}
+
+// TestPagination_ResumeFromToken covers plan row 2's "parsePageToken from
+// token" sub-row: a second call carrying the first page's NextPageToken must
+// resume at offset == ResourcesPageSize, and host_group.Grants must keep
+// addressing the same group by the direct ID param.
+func TestPagination_ResumeFromToken(t *testing.T) {
+	paged := host_group.NewQueryCombinedHostGroupsOK()
+	gid := "g1"
+	paged.Payload = &models.HostGroupsRespV1{
+		Resources: []*models.HostGroupsHostGroupV1{{ID: &gid}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+	}
+	fake := &fakeHostGroupClient{combinedGroups: paged}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	_, results, err := h.List(context.Background(), nil, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group list first page: %v", err)
+	}
+	tok := results.NextPageToken
+	if tok == "" {
+		t.Fatal("host group list first page: want non-empty token")
+	}
+
+	_, _, err = h.List(context.Background(), nil, rs.SyncOpAttrs{PageToken: pagination.Token{Token: tok}})
+	if err != nil {
+		t.Fatalf("host group list resume: %v", err)
+	}
+	if fake.combinedGroupsParams == nil || fake.combinedGroupsParams.Offset == nil || *fake.combinedGroupsParams.Offset != ResourcesPageSize {
+		t.Errorf("resume offset = %v, want %d", fake.combinedGroupsParams.Offset, ResourcesPageSize)
+	}
+
+	// Grants resume: same token mechanics on the member stream, direct ID param.
+	members := host_group.NewQueryCombinedGroupMembersOK()
+	d1 := "d1"
+	members.Payload = &models.HostGroupsMembersRespV1{
+		Resources: []*models.DeviceDevice{{DeviceID: &d1}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+	}
+	fake = &fakeHostGroupClient{members: members}
+	h.client = fake
+
+	res := v2.Resource_builder{
+		Id: v2.ResourceId_builder{ResourceType: resourceTypeHostGroup.Id, Resource: "g1"}.Build(),
+	}.Build()
+	_, results, err = h.Grants(context.Background(), res, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group grants first page: %v", err)
+	}
+	_, _, err = h.Grants(context.Background(), res, rs.SyncOpAttrs{PageToken: pagination.Token{Token: results.NextPageToken}})
+	if err != nil {
+		t.Fatalf("host group grants resume: %v", err)
+	}
+	if fake.membersParams == nil {
+		t.Fatal("grants resume: no members call recorded")
+	}
+	if fake.membersParams.ID == nil || *fake.membersParams.ID != "g1" {
+		t.Errorf("grants resume: ID = %v, want direct param g1 (never an FQL filter)", fake.membersParams.ID)
+	}
+	if fake.membersParams.Offset == nil || *fake.membersParams.Offset != ResourcesPageSize {
+		t.Errorf("grants resume offset = %v, want %d", fake.membersParams.Offset, ResourcesPageSize)
+	}
+}
+
+// TestPagination_MetaNil covers the Payload.Meta == nil tail on host_group.List.
+func TestPagination_MetaNil(t *testing.T) {
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: &fakeHostGroupClient{combinedGroups: hgPayload(&models.HostGroupsHostGroupV1{ID: new("g1")})}}
+
+	_, results, err := h.List(context.Background(), nil, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group list nil meta: %v", err)
+	}
+	if results.NextPageToken != "" {
+		t.Errorf("host group list nil meta: token = %q, want empty", results.NextPageToken)
+	}
 }

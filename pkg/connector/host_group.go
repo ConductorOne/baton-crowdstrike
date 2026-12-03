@@ -13,8 +13,8 @@ import (
 	fClient "github.com/crowdstrike/gofalcon/falcon/client"
 	"github.com/crowdstrike/gofalcon/falcon/client/host_group"
 	"github.com/crowdstrike/gofalcon/falcon/models"
-	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"github.com/go-openapi/swag"
+	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 )
@@ -74,10 +74,10 @@ func hostGroupResource(hg *models.HostGroupsHostGroupV1) (*v2.Resource, error) {
 		nil,
 		rs.WithExternalID(&v2.ExternalId{Id: *hg.ID}),
 		rs.WithResourceProfile(map[string]interface{}{
-			"group_id":     *hg.ID,
-			"name":         displayName,
-			"description":  description,
-			"group_type":   groupType,
+			"group_id":    *hg.ID,
+			"name":        displayName,
+			"description": description,
+			"group_type":  groupType,
 		}),
 	)
 }
@@ -289,7 +289,10 @@ func buildPerformGroupActionBody(groupID, deviceID string) *models.MsaEntityActi
 // conflict on grant → GrantAlreadyExists (duplicate add is a no-op success,
 // citing user.go's alreadyExists := err != nil && isConflictError(err));
 // not-found or conflict on revoke → already-revoked success (the API returns
-// no annotations on the error path, so nil, nil is correct there).
+// no annotations on the error path, so nil, nil is correct there). A not-found
+// on GRANT is never mapped: a 404 on add-hosts means the group (or the API
+// surface) is gone, and returning success would record membership that does
+// not exist upstream — the error propagates via wrapCrowdStrikeError.
 func (h *hostGroupResourceType) performGroupAction(ctx context.Context, isGrant bool, actionName, groupID, deviceID string) (annotations.Annotations, error) {
 	resp, err := h.client.PerformGroupAction(&host_group.PerformGroupActionParams{
 		ActionName:           actionName,
@@ -298,7 +301,7 @@ func (h *hostGroupResourceType) performGroupAction(ctx context.Context, isGrant 
 		Context:              ctx,
 	})
 	if err != nil {
-		if isNotFoundError(err) {
+		if !isGrant && isNotFoundError(err) {
 			return nil, nil // already-revoked success; no annos exist on the error path
 		}
 		if isConflictError(err) {

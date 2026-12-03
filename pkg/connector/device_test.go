@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/conductorone/baton-sdk/pkg/pagination"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/crowdstrike/gofalcon/falcon/client/hosts"
 	"github.com/crowdstrike/gofalcon/falcon/models"
@@ -17,14 +18,19 @@ type fakeDeviceClient struct {
 	details    *hosts.GetDeviceDetailsV2OK
 	detailsErr error
 	idsCalls   int
+
+	idsParams     *hosts.QueryDevicesByFilterParams
+	detailsParams *hosts.GetDeviceDetailsV2Params
 }
 
 func (f *fakeDeviceClient) QueryDevicesByFilter(params *hosts.QueryDevicesByFilterParams, opts ...hosts.ClientOption) (*hosts.QueryDevicesByFilterOK, error) {
 	f.idsCalls++
+	f.idsParams = params
 	return f.ids, f.idsErr
 }
 
 func (f *fakeDeviceClient) GetDeviceDetailsV2(params *hosts.GetDeviceDetailsV2Params, opts ...hosts.ClientOption) (*hosts.GetDeviceDetailsV2OK, error) {
+	f.detailsParams = params
 	return f.details, f.detailsErr
 }
 
@@ -115,6 +121,29 @@ func TestDeviceList_TwoPhase(t *testing.T) {
 	d.client = &fakeDeviceClient{ids: ids, detailsErr: errors.New("boom")}
 	if _, _, err := d.List(context.Background(), nil, rs.SyncOpAttrs{}); err == nil {
 		t.Error("device list details error: want error, got nil")
+	}
+
+	// The details call takes exactly the phase-1 page's AIDs.
+	if fake.detailsParams == nil || len(fake.detailsParams.Ids) != 1 || fake.detailsParams.Ids[0] != "a1" {
+		t.Errorf("details Ids = %v, want [a1] (phase-1 page ids, unchunked)", fake.detailsParams.Ids)
+	}
+	if fake.idsCalls != 3 {
+		t.Errorf("ids calls = %d, want 3 (first, last, nil-pagination pages)", fake.idsCalls)
+	}
+
+	// Resume from the first page's token → phase-1 offset == ResourcesPageSize.
+	fake = &fakeDeviceClient{ids: ids, details: details}
+	d.client = fake
+	ids.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
+	_, results, err = d.List(context.Background(), nil, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("device list first page: %v", err)
+	}
+	if _, _, err = d.List(context.Background(), nil, rs.SyncOpAttrs{PageToken: pagination.Token{Token: results.NextPageToken}}); err != nil {
+		t.Fatalf("device list resume: %v", err)
+	}
+	if fake.idsParams == nil || fake.idsParams.Offset == nil || *fake.idsParams.Offset != ResourcesPageSize {
+		t.Errorf("resume offset = %v, want %d", fake.idsParams.Offset, ResourcesPageSize)
 	}
 
 	// Empty first-phase page → early return, no token, no detail call.
