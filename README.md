@@ -19,6 +19,8 @@ The connector requires a **client ID and secret** to exchange for an access toke
 | **Identity Protection Entities: Read** | For risk scores   | Sync identity risk scores (opt-in `security_insight`)|
 | **Identity Protection GraphQL: Write** | For risk scores   | Required by CrowdStrike to fetch risk score data     |
 | **Alerts: Read**                       | For shadow MCP    | Read EDR detections to discover shadow MCP servers and their endpoint users (`mcp_server`, `endpoint_user`) |
+| **Hosts: Read**                        | For host groups   | Sync host groups and devices (opt-in `host_group`, `device`) |
+| **Host Groups: Read/Write**            | For host groups   | Sync and provision host groups; devices are granted against them via the `member` entitlement |
 
 # Getting Started
 
@@ -71,6 +73,8 @@ baton resources
 - **Shadow MCP Servers** (`mcp_server`) — unsanctioned [Model Context Protocol](https://modelcontextprotocol.io) servers observed running on endpoints via EDR detections, correlated to the identity that ran them (C1 opt-in capability; enable together with `endpoint_user` so runner grants resolve)
 - **Endpoint Users** (`endpoint_user`) — the endpoint OS users that ran a shadow MCP server, modeled as app accounts; each holds the `runner` grant on the servers it ran and is matched to a ConductorOne identity by email (or assigned manually) (C1 opt-in capability; enable together with `mcp_server`)
 - **AI Coding Tools** (`ai_tool`) — AI harness inventory from EDR detections, correlated to identities (C1 opt-in capability)
+- **Host Groups** (`host_group`) — Falcon host groups with a `member` assignment entitlement that devices are granted against (C1 opt-in capability; enable together with `device` so device grants resolve)
+- **Devices** (`device`) — Falcon hosts (devices), modeled as resources granted against host groups via the `member` entitlement (C1 opt-in capability; enable together with `host_group`)
 
 | Resource             | Sync | Provision                                          |
 | -------------------- | ---- | -------------------------------------------------- |
@@ -79,6 +83,8 @@ baton resources
 | Shadow MCP Servers   | Yes (opt-in) | No                                                 |
 | Endpoint Users       | Yes (opt-in) | No                                                 |
 | AI Coding Tools      | Yes (opt-in) | No                                                 |
+| Host Groups          | Yes (opt-in) | Yes (create / delete)                              |
+| Devices              | Yes (opt-in) | No (synced read-only)                              |
 | Identity Risk Scores | Yes (opt-in) | No (synced read-only)                              |
 
 # Provisioning
