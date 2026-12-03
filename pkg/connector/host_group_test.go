@@ -214,6 +214,8 @@ func TestHostGroup_GrantRevoke_Guards(t *testing.T) {
 		Entitlement: hgEntitlement("g1"),
 	}.Build()); err == nil {
 		t.Error("revoke with user principal: want InvalidArgument error, got nil")
+	} else if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("revoke with user principal: code = %s, want InvalidArgument", status.Code(err))
 	}
 	if fake.actionCalls != 0 {
 		t.Errorf("revoke with user principal: %d upstream calls, want 0", fake.actionCalls)
@@ -408,6 +410,9 @@ func TestPagination_ResumeFromToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host group list first page: %v", err)
 	}
+	if fake.combinedGroupCalls != 1 {
+		t.Errorf("host group list calls = %d, want 1", fake.combinedGroupCalls)
+	}
 	tok := results.NextPageToken
 	if tok == "" {
 		t.Fatal("host group list first page: want non-empty token")
@@ -451,6 +456,9 @@ func TestPagination_ResumeFromToken(t *testing.T) {
 	if fake.membersParams.Offset == nil || *fake.membersParams.Offset != ResourcesPageSize {
 		t.Errorf("grants resume offset = %v, want %d", fake.membersParams.Offset, ResourcesPageSize)
 	}
+	if fake.memberCalls != 2 {
+		t.Errorf("grants member calls = %d, want 2 (first page + resume)", fake.memberCalls)
+	}
 }
 
 // TestPagination_MetaNil covers the Payload.Meta == nil tail on host_group.List.
@@ -463,5 +471,39 @@ func TestPagination_MetaNil(t *testing.T) {
 	}
 	if results.NextPageToken != "" {
 		t.Errorf("host group list nil meta: token = %q, want empty", results.NextPageToken)
+	}
+}
+
+// TestHostGroup_Grant_NotFound pins the amended fail-closed gate: a 404 on
+// add-hosts is NOT idempotent success — the error propagates (Locked rule 1
+// scopes 404→success to revoke only).
+func TestHostGroup_Grant_NotFound(t *testing.T) {
+	fake := &fakeHostGroupClient{actionErr: errors.New("404 not found")}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	annos, err := h.Grant(context.Background(), devicePrincipal("d1"), hgEntitlement("g1"))
+	if err == nil {
+		t.Error("grant not-found: want error, got nil")
+	}
+	if len(annos) != 0 {
+		t.Errorf("grant not-found: want no annotations, got %v", annos)
+	}
+}
+
+// TestHostGroup_Revoke_Conflict pins the duplicate-remove arm: 409 on
+// remove-hosts is already-revoked success (nil, nil).
+func TestHostGroup_Revoke_Conflict(t *testing.T) {
+	fake := &fakeHostGroupClient{actionErr: errors.New("409 conflict")}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	annos, err := h.Revoke(context.Background(), v2.Grant_builder{
+		Principal:   devicePrincipal("d1"),
+		Entitlement: hgEntitlement("g1"),
+	}.Build())
+	if err != nil {
+		t.Fatalf("revoke conflict: %v", err)
+	}
+	if len(annos) != 0 {
+		t.Errorf("revoke conflict: want nil annotations, got %v", annos)
 	}
 }

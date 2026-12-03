@@ -12,7 +12,8 @@ import (
 )
 
 // deviceClient is the subset of the CrowdStrike hosts API this syncer uses;
-// *fClient.CrowdStrikeAPISpecification satisfies it.
+// the vendored spec's client.Hosts (hosts.ClientService) satisfies it, so
+// *fClient.CrowdStrikeAPISpecification provides it.
 type deviceClient interface {
 	QueryDevicesByFilter(params *hosts.QueryDevicesByFilterParams, opts ...hosts.ClientOption) (*hosts.QueryDevicesByFilterOK, error)
 	GetDeviceDetailsV2(params *hosts.GetDeviceDetailsV2Params, opts ...hosts.ClientOption) (*hosts.GetDeviceDetailsV2OK, error)

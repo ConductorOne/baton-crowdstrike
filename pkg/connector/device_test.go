@@ -158,4 +158,10 @@ func TestDeviceList_TwoPhase(t *testing.T) {
 	if results.NextPageToken != "" {
 		t.Errorf("device list empty page: token = %q, want empty", results.NextPageToken)
 	}
+	if emptyFake.detailsParams != nil {
+		t.Error("device list empty page: want no detail call")
+	}
+	if emptyFake.idsCalls != 1 {
+		t.Errorf("device list empty page: ids calls = %d, want 1", emptyFake.idsCalls)
+	}
 }

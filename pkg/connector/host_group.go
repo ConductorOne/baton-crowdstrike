@@ -22,7 +22,8 @@ import (
 const hostGroupMembership = "member"
 
 // hostGroupClient is the subset of the CrowdStrike host_group API this
-// syncer uses; *fClient.CrowdStrikeAPISpecification satisfies it.
+// syncer uses; the vendored spec's client.HostGroup (host_group.ClientService)
+// satisfies it, so *fClient.CrowdStrikeAPISpecification provides it.
 type hostGroupClient interface {
 	QueryCombinedHostGroups(params *host_group.QueryCombinedHostGroupsParams, opts ...host_group.ClientOption) (*host_group.QueryCombinedHostGroupsOK, error)
 	QueryCombinedGroupMembers(params *host_group.QueryCombinedGroupMembersParams, opts ...host_group.ClientOption) (*host_group.QueryCombinedGroupMembersOK, error)
