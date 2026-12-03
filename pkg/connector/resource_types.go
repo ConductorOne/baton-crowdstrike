@@ -136,6 +136,7 @@ var (
 			v2.ResourceType_TRAIT_GROUP,
 		},
 		Annotations: annotations.New(
+			&v2.OptInRequired{},
 			capabilityPermissions(
 				"Host Groups: Read",
 				"Host Groups: Write",
@@ -153,6 +154,7 @@ var (
 		},
 		Annotations: annotations.New(
 			&v2.SkipEntitlementsAndGrants{},
+			&v2.OptInRequired{},
 			capabilityPermissions(
 				"Hosts: Read",
 				"Host Groups: Read",

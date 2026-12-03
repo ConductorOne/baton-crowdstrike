@@ -5,17 +5,19 @@ import (
 	"fmt"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
+	"github.com/conductorone/baton-sdk/pkg/pagination"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	fClient "github.com/crowdstrike/gofalcon/falcon/client"
 	"github.com/crowdstrike/gofalcon/falcon/client/hosts"
 	"github.com/crowdstrike/gofalcon/falcon/models"
+	"github.com/go-openapi/swag"
 )
 
 // deviceClient is the subset of the CrowdStrike hosts API this syncer uses;
 // the vendored spec's client.Hosts (hosts.ClientService) satisfies it, so
 // *fClient.CrowdStrikeAPISpecification provides it.
 type deviceClient interface {
-	QueryDevicesByFilter(params *hosts.QueryDevicesByFilterParams, opts ...hosts.ClientOption) (*hosts.QueryDevicesByFilterOK, error)
+	QueryDevicesByFilterScroll(params *hosts.QueryDevicesByFilterScrollParams, opts ...hosts.ClientOption) (*hosts.QueryDevicesByFilterScrollOK, error)
 	GetDeviceDetailsV2(params *hosts.GetDeviceDetailsV2Params, opts ...hosts.ClientOption) (*hosts.GetDeviceDetailsV2OK, error)
 }
 
@@ -58,19 +60,32 @@ func deviceResource(dev *models.DeviceapiDeviceSwagger) (*v2.Resource, error) {
 }
 
 // List returns CrowdStrike devices in two phases per page: a paged AID query,
-// then one details call for that page's ids. Pagination termination is
-// governed by the FIRST-phase response.
+// then one details call for that page's ids. The AID query uses the
+// devices-scroll endpoint (QueryDevicesByFilterScroll): its offset+limit
+// paging has no 10,000-record ceiling like the plain QueryDevicesByFilter
+// endpoint, and termination is governed by the FIRST-phase response's
+// next-page cursor (an empty cursor ends the sync).
 func (d *deviceResourceType) List(ctx context.Context, _ *v2.ResourceId, opts rs.SyncOpAttrs) ([]*v2.Resource, *rs.SyncOpResults, error) {
-	bag, offset, err := parsePageToken(opts.PageToken.Token, &v2.ResourceId{ResourceType: resourceTypeDevice.Id})
-	if err != nil {
-		return nil, nil, err
+	bag := &pagination.Bag{}
+	if err := bag.Unmarshal(opts.PageToken.Token); err != nil {
+		return nil, nil, fmt.Errorf("device list: failed to unmarshal page token: %w", err)
 	}
 
-	resp, err := d.client.QueryDevicesByFilter(&hosts.QueryDevicesByFilterParams{
+	if bag.Current() == nil {
+		bag.Push(pagination.PageState{ResourceTypeID: resourceTypeDevice.Id})
+	}
+
+	cursor := bag.PageToken()
+
+	params := &hosts.QueryDevicesByFilterScrollParams{
 		Limit:   &ResourcesPageSize,
-		Offset:  &offset,
 		Context: ctx,
-	})
+	}
+	if cursor != "" {
+		params.Offset = swag.String(cursor)
+	}
+
+	resp, err := d.client.QueryDevicesByFilterScroll(params)
 	if err != nil {
 		return nil, nil, wrapCrowdStrikeError(err, "device list: failed to query device ids")
 	}
@@ -93,11 +108,6 @@ func (d *deviceResourceType) List(ctx context.Context, _ *v2.ResourceId, opts rs
 		annos := WithRateLimitAnnotations(rateLimitInfo...)
 
 		return nil, &rs.SyncOpResults{Annotations: annos}, nil
-	}
-
-	nextPage, err := handleNextPage(bag, offset+ResourcesPageSize)
-	if err != nil {
-		return nil, nil, err
 	}
 
 	details, err := d.client.GetDeviceDetailsV2(&hosts.GetDeviceDetailsV2Params{
@@ -131,17 +141,19 @@ func (d *deviceResourceType) List(ctx context.Context, _ *v2.ResourceId, opts rs
 		rv = append(rv, dr)
 	}
 
-	if resp.Payload.Meta == nil || resp.Payload.Meta.Pagination == nil {
+	// The scroll response's pagination.Offset IS the next-page cursor; an
+	// absent meta block or empty cursor means this was the last page.
+	nextCursor := ""
+	if resp.Payload.Meta != nil && resp.Payload.Meta.Pagination != nil && resp.Payload.Meta.Pagination.Offset != nil {
+		nextCursor = *resp.Payload.Meta.Pagination.Offset
+	}
+	if nextCursor == "" {
 		return rv, &rs.SyncOpResults{Annotations: annos}, nil
 	}
 
-	isLastPage, err := resp.Payload.Meta.Pagination.LastPage()
+	nextPage, err := bag.NextToken(nextCursor)
 	if err != nil {
-		return nil, nil, err
-	}
-
-	if isLastPage {
-		return rv, &rs.SyncOpResults{Annotations: annos}, nil
+		return nil, nil, fmt.Errorf("device list: failed to generate next page token: %w", err)
 	}
 
 	return rv, &rs.SyncOpResults{NextPageToken: nextPage, Annotations: annos}, nil

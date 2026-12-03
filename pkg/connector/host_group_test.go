@@ -66,6 +66,10 @@ func hgMembersPayload(devs ...*models.DeviceDevice) *host_group.QueryCombinedGro
 	return ok
 }
 
+// validAID is a well-formed CrowdStrike AID (32 hex chars) used as a device
+// principal external id in tests.
+const validAID = "0123456789abcdef0123456789abcdef"
+
 func devicePrincipal(id string) *v2.Resource {
 	return v2.Resource_builder{
 		Id:         v2.ResourceId_builder{ResourceType: resourceTypeDevice.Id, Resource: id}.Build(),
@@ -118,7 +122,7 @@ func TestHostGroupResource_Mapping(t *testing.T) {
 // falconpy host_group.py perform_group_action: ids carries the HOST GROUP id
 // and the filter action parameter selects the device by device_id FQL.
 func TestBuildPerformGroupActionBody(t *testing.T) {
-	body := buildPerformGroupActionBody("g1", "d1")
+	body := buildPerformGroupActionBody("g1", validAID)
 
 	if len(body.Ids) != 1 || body.Ids[0] != "g1" {
 		t.Errorf("Ids = %v, want [g1]", body.Ids)
@@ -129,8 +133,8 @@ func TestBuildPerformGroupActionBody(t *testing.T) {
 	if got := body.ActionParameters[0].Name; got == nil || *got != "filter" {
 		t.Errorf("ActionParameters[0].Name = %v, want filter", got)
 	}
-	if got := body.ActionParameters[0].Value; got == nil || *got != "device_id:'d1'" {
-		t.Errorf("ActionParameters[0].Value = %v, want device_id:'d1'", got)
+	if got := body.ActionParameters[0].Value; got == nil || *got != "device_id:'" + validAID + "'" {
+		t.Errorf("ActionParameters[0].Value = %v, want device_id:'" + validAID + "'", got)
 	}
 }
 
@@ -138,7 +142,7 @@ func TestHostGroup_Grant_PerformGroupActionParams(t *testing.T) {
 	fake := &fakeHostGroupClient{}
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
 
-	annos, err := h.Grant(context.Background(), devicePrincipal("d1"), hgEntitlement("g1"))
+	annos, err := h.Grant(context.Background(), devicePrincipal(validAID), hgEntitlement("g1"))
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -159,13 +163,13 @@ func TestHostGroup_Grant_PerformGroupActionParams(t *testing.T) {
 	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
 		t.Errorf("Body.Ids = %v, want [g1]", body)
 	}
-	if len(body.ActionParameters) != 1 || *body.ActionParameters[0].Value != "device_id:'d1'" {
-		t.Errorf("Body.ActionParameters = %v, want filter device_id:'d1'", body.ActionParameters)
+	if len(body.ActionParameters) != 1 || *body.ActionParameters[0].Value != "device_id:'" + validAID + "'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'" + validAID + "'", body.ActionParameters)
 	}
 
 	// Conflict on duplicate add maps to GrantAlreadyExists, nil error.
 	h.client = &fakeHostGroupClient{actionErr: errors.New("409 conflict")}
-	annos, err = h.Grant(context.Background(), devicePrincipal("d1"), hgEntitlement("g1"))
+	annos, err = h.Grant(context.Background(), devicePrincipal(validAID), hgEntitlement("g1"))
 	if err != nil {
 		t.Fatalf("conflict grant: %v", err)
 	}
@@ -232,13 +236,51 @@ func TestHostGroup_GrantRevoke_Guards(t *testing.T) {
 	}
 }
 
+// TestHostGroup_GrantRevoke_AIDValidation pins that a device principal whose
+// external id is not a 32-hex CrowdStrike AID is rejected with InvalidArgument
+// BEFORE any upstream call: the id is interpolated into a device_id FQL filter
+// by buildPerformGroupActionBody, so an unvalidated value could change which
+// hosts add-hosts/remove-hosts selects.
+func TestHostGroup_GrantRevoke_AIDValidation(t *testing.T) {
+	fake := &fakeHostGroupClient{}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	badAID := devicePrincipal(`abc'; device_id:'9999`)
+
+	if _, err := h.Grant(context.Background(), badAID, hgEntitlement("g1")); err == nil || !strings.Contains(err.Error(), "not a CrowdStrike AID") {
+		t.Errorf("grant with non-AID device id: want 'not a CrowdStrike AID' error, got %v", err)
+	} else if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("grant with non-AID device id: code = %s, want InvalidArgument", status.Code(err))
+	}
+	if fake.actionCalls != 0 {
+		t.Errorf("grant with non-AID device id: %d upstream calls, want 0", fake.actionCalls)
+	}
+
+	if _, err := h.Revoke(context.Background(), v2.Grant_builder{
+		Principal:   badAID,
+		Entitlement: hgEntitlement("g1"),
+	}.Build()); err == nil || !strings.Contains(err.Error(), "not a CrowdStrike AID") {
+		t.Errorf("revoke with non-AID device id: want 'not a CrowdStrike AID' error, got %v", err)
+	} else if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("revoke with non-AID device id: code = %s, want InvalidArgument", status.Code(err))
+	}
+	if fake.actionCalls != 0 {
+		t.Errorf("revoke with non-AID device id: %d upstream calls, want 0", fake.actionCalls)
+	}
+
+	// A 32-char non-hex id is also rejected.
+	if _, err := h.Grant(context.Background(), devicePrincipal("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"), hgEntitlement("g1")); err == nil || status.Code(err) != codes.InvalidArgument {
+		t.Errorf("grant with non-hex 32-char id: want InvalidArgument, got %v", err)
+	}
+}
+
 func TestHostGroup_Revoke_NotFound(t *testing.T) {
 	fake := &fakeHostGroupClient{actionErr: errors.New("404 not found")}
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
 	h.client = fake
 
 	annos, err := h.Revoke(context.Background(), v2.Grant_builder{
-		Principal:   devicePrincipal("d1"),
+		Principal:   devicePrincipal(validAID),
 		Entitlement: hgEntitlement("g1"),
 	}.Build())
 	if err != nil {
@@ -369,7 +411,7 @@ func TestHostGroup_Revoke_PerformGroupActionParams(t *testing.T) {
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
 
 	if _, err := h.Revoke(context.Background(), v2.Grant_builder{
-		Principal:   devicePrincipal("d1"),
+		Principal:   devicePrincipal(validAID),
 		Entitlement: hgEntitlement("g1"),
 	}.Build()); err != nil {
 		t.Fatalf("revoke: %v", err)
@@ -387,8 +429,8 @@ func TestHostGroup_Revoke_PerformGroupActionParams(t *testing.T) {
 	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
 		t.Errorf("Body.Ids = %v, want [g1]", body)
 	}
-	if len(body.ActionParameters) != 1 || body.ActionParameters[0].Name == nil || *body.ActionParameters[0].Name != "filter" || body.ActionParameters[0].Value == nil || *body.ActionParameters[0].Value != "device_id:'d1'" {
-		t.Errorf("Body.ActionParameters = %v, want filter device_id:'d1'", body.ActionParameters)
+	if len(body.ActionParameters) != 1 || body.ActionParameters[0].Name == nil || *body.ActionParameters[0].Name != "filter" || body.ActionParameters[0].Value == nil || *body.ActionParameters[0].Value != "device_id:'" + validAID + "'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'" + validAID + "'", body.ActionParameters)
 	}
 }
 
@@ -481,7 +523,7 @@ func TestHostGroup_Grant_NotFound(t *testing.T) {
 	fake := &fakeHostGroupClient{actionErr: errors.New("404 not found")}
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
 
-	annos, err := h.Grant(context.Background(), devicePrincipal("d1"), hgEntitlement("g1"))
+	annos, err := h.Grant(context.Background(), devicePrincipal(validAID), hgEntitlement("g1"))
 	if err == nil {
 		t.Error("grant not-found: want error, got nil")
 	}
@@ -497,7 +539,7 @@ func TestHostGroup_Revoke_Conflict(t *testing.T) {
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
 
 	annos, err := h.Revoke(context.Background(), v2.Grant_builder{
-		Principal:   devicePrincipal("d1"),
+		Principal:   devicePrincipal(validAID),
 		Entitlement: hgEntitlement("g1"),
 	}.Build())
 	if err != nil {

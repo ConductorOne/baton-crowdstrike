@@ -10,20 +10,21 @@ import (
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/crowdstrike/gofalcon/falcon/client/hosts"
 	"github.com/crowdstrike/gofalcon/falcon/models"
+	"github.com/go-openapi/swag"
 )
 
 type fakeDeviceClient struct {
-	ids        *hosts.QueryDevicesByFilterOK
+	ids        *hosts.QueryDevicesByFilterScrollOK
 	idsErr     error
 	details    *hosts.GetDeviceDetailsV2OK
 	detailsErr error
 	idsCalls   int
 
-	idsParams     *hosts.QueryDevicesByFilterParams
+	idsParams     *hosts.QueryDevicesByFilterScrollParams
 	detailsParams *hosts.GetDeviceDetailsV2Params
 }
 
-func (f *fakeDeviceClient) QueryDevicesByFilter(params *hosts.QueryDevicesByFilterParams, opts ...hosts.ClientOption) (*hosts.QueryDevicesByFilterOK, error) {
+func (f *fakeDeviceClient) QueryDevicesByFilterScroll(params *hosts.QueryDevicesByFilterScrollParams, opts ...hosts.ClientOption) (*hosts.QueryDevicesByFilterScrollOK, error) {
 	f.idsCalls++
 	f.idsParams = params
 	return f.ids, f.idsErr
@@ -69,13 +70,24 @@ func TestDeviceResource_Mapping(t *testing.T) {
 	}
 }
 
+// scrollOK builds a first-phase scroll response carrying the given AIDs and
+// next-page cursor.
+func scrollOK(ids []string, cursor string) *hosts.QueryDevicesByFilterScrollOK {
+	ok := hosts.NewQueryDevicesByFilterScrollOK()
+	paging := &models.DeviceapiDevicePaging{}
+	if cursor != "" {
+		paging.Offset = swag.String(cursor)
+	}
+	ok.Payload = &models.DeviceapiDeviceResponse{
+		Resources: ids,
+		Meta:      &models.DeviceapiRequestMeta{Pagination: paging},
+	}
+	return ok
+}
+
 func TestDeviceList_TwoPhase(t *testing.T) {
 	aid := "a1"
-	ids := hosts.NewQueryDevicesByFilterOK()
-	ids.Payload = &models.MsaQueryResponse{
-		Resources: []string{aid},
-		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
-	}
+	ids := scrollOK([]string{aid}, "next1")
 	details := hosts.NewGetDeviceDetailsV2OK()
 	details.Payload = &models.DeviceapiDeviceDetailsResponseSwagger{Resources: []*models.DeviceapiDeviceSwagger{{DeviceID: &aid, Hostname: "h"}}}
 
@@ -93,8 +105,15 @@ func TestDeviceList_TwoPhase(t *testing.T) {
 		t.Error("device list first page: want non-empty token")
 	}
 
-	// LastPage → empty token.
-	ids.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
+	// First page must NOT carry an offset cursor (scroll paging, no offset).
+	if fake.idsParams == nil || fake.idsParams.Offset != nil {
+		t.Errorf("device list first page: offset = %v, want nil", fake.idsParams.Offset)
+	}
+
+	// Empty next cursor → empty token.
+	ids = scrollOK([]string{aid}, "")
+	fake = &fakeDeviceClient{ids: ids, details: details}
+	d.client = fake
 	_, results, err = d.List(context.Background(), nil, rs.SyncOpAttrs{})
 	if err != nil {
 		t.Fatalf("device list last page: %v", err)
@@ -104,7 +123,10 @@ func TestDeviceList_TwoPhase(t *testing.T) {
 	}
 
 	// Meta.Pagination nil → empty token.
-	ids.Payload.Meta.Pagination = nil
+	okNil := hosts.NewQueryDevicesByFilterScrollOK()
+	okNil.Payload = &models.DeviceapiDeviceResponse{Resources: []string{aid}}
+	fake = &fakeDeviceClient{ids: okNil, details: details}
+	d.client = fake
 	_, results, err = d.List(context.Background(), nil, rs.SyncOpAttrs{})
 	if err != nil {
 		t.Fatalf("device list nil pagination: %v", err)
@@ -127,14 +149,14 @@ func TestDeviceList_TwoPhase(t *testing.T) {
 	if fake.detailsParams == nil || len(fake.detailsParams.Ids) != 1 || fake.detailsParams.Ids[0] != "a1" {
 		t.Errorf("details Ids = %v, want [a1] (phase-1 page ids, unchunked)", fake.detailsParams.Ids)
 	}
-	if fake.idsCalls != 3 {
-		t.Errorf("ids calls = %d, want 3 (first, last, nil-pagination pages)", fake.idsCalls)
+	if fake.idsCalls != 1 {
+		t.Errorf("ids calls = %d, want 1 (the details-Ids fake only serves the first page)", fake.idsCalls)
 	}
 
-	// Resume from the first page's token → phase-1 offset == ResourcesPageSize.
+	// Resume from the first page's token → phase-1 cursor == "next1".
+	ids = scrollOK([]string{aid}, "next1")
 	fake = &fakeDeviceClient{ids: ids, details: details}
 	d.client = fake
-	ids.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
 	_, results, err = d.List(context.Background(), nil, rs.SyncOpAttrs{})
 	if err != nil {
 		t.Fatalf("device list first page: %v", err)
@@ -142,14 +164,12 @@ func TestDeviceList_TwoPhase(t *testing.T) {
 	if _, _, err = d.List(context.Background(), nil, rs.SyncOpAttrs{PageToken: pagination.Token{Token: results.NextPageToken}}); err != nil {
 		t.Fatalf("device list resume: %v", err)
 	}
-	if fake.idsParams == nil || fake.idsParams.Offset == nil || *fake.idsParams.Offset != ResourcesPageSize {
-		t.Errorf("resume offset = %v, want %d", fake.idsParams.Offset, ResourcesPageSize)
+	if fake.idsParams == nil || fake.idsParams.Offset == nil || *fake.idsParams.Offset != "next1" {
+		t.Errorf("resume cursor = %v, want next1", fake.idsParams.Offset)
 	}
 
 	// Empty first-phase page → early return, no token, no detail call.
-	emptyIDs := hosts.NewQueryDevicesByFilterOK()
-	emptyIDs.Payload = &models.MsaQueryResponse{Resources: nil}
-	emptyFake := &fakeDeviceClient{ids: emptyIDs, details: details}
+	emptyFake := &fakeDeviceClient{ids: scrollOK(nil, ""), details: details}
 	d.client = emptyFake
 	_, results, err = d.List(context.Background(), nil, rs.SyncOpAttrs{})
 	if err != nil {

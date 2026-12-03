@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"regexp"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -20,6 +21,12 @@ import (
 )
 
 const hostGroupMembership = "member"
+
+// deviceAIDPattern matches a CrowdStrike AID: 32 hex characters. The device
+// id is interpolated into a device_id FQL filter by
+// buildPerformGroupActionBody, so it is validated before use — a value
+// containing a quote would otherwise change which hosts the action selects.
+var deviceAIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 // hostGroupClient is the subset of the CrowdStrike host_group API this
 // syncer uses; the vendored spec's client.HostGroup (host_group.ClientService)
@@ -239,6 +246,10 @@ func (h *hostGroupResourceType) Grant(ctx context.Context, principal *v2.Resourc
 		return nil, uhttp.WrapErrors(codes.InvalidArgument, fmt.Sprintf("device principal %s has no external id", principal.Id.Resource))
 	}
 
+	if !deviceAIDPattern.MatchString(deviceID) {
+		return nil, uhttp.WrapErrors(codes.InvalidArgument, fmt.Sprintf("device principal external id %q is not a CrowdStrike AID (32 hex chars)", deviceID))
+	}
+
 	groupID := entitlement.Resource.Id.Resource
 
 	return h.performGroupAction(ctx, true, "add-hosts", groupID, deviceID)
@@ -262,6 +273,10 @@ func (h *hostGroupResourceType) Revoke(ctx context.Context, grant *v2.Grant) (an
 	deviceID := principal.GetExternalId().GetId()
 	if deviceID == "" {
 		return nil, uhttp.WrapErrors(codes.InvalidArgument, fmt.Sprintf("device principal %s has no external id", principal.Id.Resource))
+	}
+
+	if !deviceAIDPattern.MatchString(deviceID) {
+		return nil, uhttp.WrapErrors(codes.InvalidArgument, fmt.Sprintf("device principal external id %q is not a CrowdStrike AID (32 hex chars)", deviceID))
 	}
 
 	groupID := grant.Entitlement.Resource.Id.Resource

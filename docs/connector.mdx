@@ -54,9 +54,9 @@ A user with the **Falcon Administrator** role in CrowdStrike must perform this t
   Give the new API client a name, such as "C1 integration" and add a description.
   </Step>
   <Step>
-  In the **API SCOPES** section of the page, select the appropriate **User management** scopes:
-    - **Read** and **Write** to sync access data and provision CrowdStrike roles
-    - **Read** to sync access data
+  In the **API SCOPES** section of the page, select the appropriate scopes:
+    - **User management**: **Read** and **Write** to sync access data and provision CrowdStrike roles, or **Read** to sync access data only
+    - **Hosts**: **Read**, and **Host groups**: **Read** and **Write** — required for the Host Groups and Device resource types. These resource types are opt-in: enable them in C1 before syncing, so existing installs that lack these scopes keep working unchanged.
   </Step>
   <Step>
   Click **ADD**.
