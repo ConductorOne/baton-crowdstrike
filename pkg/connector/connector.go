@@ -40,13 +40,15 @@ func (o *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.Reso
 		mcpServerBuilder(o.client, mcpSrc),
 		endpointUserBuilder(mcpSrc),
 		aiToolBuilder(mcpSrc),
+		hostGroupBuilder(o.client),
+		deviceBuilder(o.client),
 	}
 }
 
 func (o *Connector) Metadata(ctx context.Context) (*v2.ConnectorMetadata, error) {
 	return &v2.ConnectorMetadata{
 		DisplayName: "CrowdStrike",
-		Description: "Connector syncing CrowdStrike users, roles, identity risk scores, optional shadow MCP / AI tool inventory, and endpoint users to Baton.",
+		Description: "Connector syncing CrowdStrike users, roles, host groups, devices, identity risk scores, optional shadow MCP / AI tool inventory, and endpoint users to Baton.",
 		AccountCreationSchema: &v2.ConnectorAccountCreationSchema{
 			FieldMap: map[string]*v2.ConnectorAccountCreationSchema_Field{
 				"email": {

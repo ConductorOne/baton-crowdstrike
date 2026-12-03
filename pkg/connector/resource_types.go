@@ -16,6 +16,9 @@ func capabilityPermissions(perms ...string) *v2.CapabilityPermissions {
 // RoleResourceTypeID is referenced when gating cross-type role grants.
 const RoleResourceTypeID = "role"
 
+// DeviceResourceTypeID is referenced when gating/testing device principals.
+const DeviceResourceTypeID = "device"
+
 var (
 	// userBuilder clones this and adds SkipEntitlements, or
 	// SkipEntitlementsAndGrants when role isn't synced.
@@ -120,6 +123,40 @@ var (
 				"Alerts: Read",
 				"Identity Protection Entities: Read",
 				"Identity Protection GraphQL: Write",
+			),
+		),
+	}
+	// resourceTypeHostGroup models a CrowdStrike Falcon host group. It carries a
+	// single "member" assignment entitlement that devices (hosts) are granted
+	// against; membership is provisioned via PerformGroupAction add/remove-hosts.
+	resourceTypeHostGroup = &v2.ResourceType{
+		Id:          "host_group",
+		DisplayName: "Host Group",
+		Traits: []v2.ResourceType_Trait{
+			v2.ResourceType_TRAIT_GROUP,
+		},
+		Annotations: annotations.New(
+			capabilityPermissions(
+				"Host Groups: Read",
+				"Host Groups: Write",
+			),
+		),
+	}
+	// resourceTypeDevice models a CrowdStrike Falcon device (host). It is a
+	// machine identity (App trait) used only as a grant principal against
+	// host-group member entitlements, so it skips entitlements and grants.
+	resourceTypeDevice = &v2.ResourceType{
+		Id:          "device",
+		DisplayName: "Device",
+		Traits: []v2.ResourceType_Trait{
+			v2.ResourceType_TRAIT_APP,
+		},
+		Annotations: annotations.New(
+			&v2.SkipEntitlementsAndGrants{},
+			capabilityPermissions(
+				"Hosts: Read",
+				"Host Groups: Read",
+				"Host Groups: Write",
 			),
 		),
 	}

@@ -1,0 +1,348 @@
+package connector
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
+
+	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
+	"github.com/crowdstrike/gofalcon/falcon/client/host_group"
+	"github.com/crowdstrike/gofalcon/falcon/models"
+)
+
+type fakeHostGroupClient struct {
+	combinedGroups     *host_group.QueryCombinedHostGroupsOK
+	combinedGroupsErr  error
+	members            *host_group.QueryCombinedGroupMembersOK
+	membersErr         error
+	actionParams       *host_group.PerformGroupActionParams
+	actionErr          error
+	actionCalls        int
+	memberCalls        int
+	combinedGroupCalls int
+}
+
+func (f *fakeHostGroupClient) QueryCombinedHostGroups(params *host_group.QueryCombinedHostGroupsParams, opts ...host_group.ClientOption) (*host_group.QueryCombinedHostGroupsOK, error) {
+	f.combinedGroupCalls++
+	return f.combinedGroups, f.combinedGroupsErr
+}
+
+func (f *fakeHostGroupClient) QueryCombinedGroupMembers(params *host_group.QueryCombinedGroupMembersParams, opts ...host_group.ClientOption) (*host_group.QueryCombinedGroupMembersOK, error) {
+	f.memberCalls++
+	return f.members, f.membersErr
+}
+
+func (f *fakeHostGroupClient) PerformGroupAction(params *host_group.PerformGroupActionParams, opts ...host_group.ClientOption) (*host_group.PerformGroupActionOK, error) {
+	f.actionCalls++
+	f.actionParams = params
+	if f.actionErr != nil {
+		return nil, f.actionErr
+	}
+	return host_group.NewPerformGroupActionOK(), nil
+}
+
+func hgPayload(hgs ...*models.HostGroupsHostGroupV1) *host_group.QueryCombinedHostGroupsOK {
+	ok := host_group.NewQueryCombinedHostGroupsOK()
+	ok.Payload = &models.HostGroupsRespV1{Resources: hgs}
+	return ok
+}
+
+func hgMembersPayload(devs ...*models.DeviceDevice) *host_group.QueryCombinedGroupMembersOK {
+	ok := host_group.NewQueryCombinedGroupMembersOK()
+	ok.Payload = &models.HostGroupsMembersRespV1{Resources: devs, Meta: &models.MsaMetaInfo{}}
+	return ok
+}
+
+func devicePrincipal(id string) *v2.Resource {
+	return v2.Resource_builder{
+		Id:         v2.ResourceId_builder{ResourceType: resourceTypeDevice.Id, Resource: id}.Build(),
+		ExternalId: &v2.ExternalId{Id: id},
+	}.Build()
+}
+
+func hgEntitlement(groupID string) *v2.Entitlement {
+	return v2.Entitlement_builder{
+		Resource: v2.Resource_builder{Id: v2.ResourceId_builder{ResourceType: resourceTypeHostGroup.Id, Resource: groupID}.Build()}.Build(),
+	}.Build()
+}
+
+func TestHostGroupResource_Mapping(t *testing.T) {
+	gid, name, desc := "g1", "web-servers", "web group"
+
+	hg := &models.HostGroupsHostGroupV1{ID: &gid, Name: &name, Description: &desc, GroupType: "static"}
+	res, err := hostGroupResource(hg)
+	if err != nil {
+		t.Fatalf("valid host group: %v", err)
+	}
+	if res.Id.Resource != "g1" {
+		t.Errorf("resource id = %q, want g1", res.Id.Resource)
+	}
+	if res.GetExternalId().GetId() != "g1" {
+		t.Errorf("external id = %q, want g1", res.GetExternalId().GetId())
+	}
+	if res.DisplayName != "web-servers" {
+		t.Errorf("display name = %q, want web-servers", res.DisplayName)
+	}
+	if res.Id.ResourceType != "host_group" {
+		t.Errorf("resource type = %q, want host_group", res.Id.ResourceType)
+	}
+
+	nameless := &models.HostGroupsHostGroupV1{ID: &gid, GroupType: "static"}
+	res, err = hostGroupResource(nameless)
+	if err != nil {
+		t.Fatalf("nil-name host group: %v", err)
+	}
+	if res.DisplayName != "Unknown" {
+		t.Errorf("nil-name display name = %q, want Unknown", res.DisplayName)
+	}
+
+	if _, err := hostGroupResource(&models.HostGroupsHostGroupV1{}); err == nil || !strings.Contains(err.Error(), "missing id") {
+		t.Errorf("nil-id host group: want 'missing id' error, got %v", err)
+	}
+}
+
+// TestBuildPerformGroupActionBody pins the PerformGroupAction body per
+// falconpy host_group.py perform_group_action: ids carries the HOST GROUP id
+// and the filter action parameter selects the device by device_id FQL.
+func TestBuildPerformGroupActionBody(t *testing.T) {
+	body := buildPerformGroupActionBody("g1", "d1")
+
+	if len(body.Ids) != 1 || body.Ids[0] != "g1" {
+		t.Errorf("Ids = %v, want [g1]", body.Ids)
+	}
+	if len(body.ActionParameters) != 1 {
+		t.Fatalf("ActionParameters length = %d, want 1", len(body.ActionParameters))
+	}
+	if got := body.ActionParameters[0].Name; got == nil || *got != "filter" {
+		t.Errorf("ActionParameters[0].Name = %v, want filter", got)
+	}
+	if got := body.ActionParameters[0].Value; got == nil || *got != "device_id:'d1'" {
+		t.Errorf("ActionParameters[0].Value = %v, want device_id:'d1'", got)
+	}
+}
+
+func TestHostGroup_Grant_PerformGroupActionParams(t *testing.T) {
+	fake := &fakeHostGroupClient{}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	annos, err := h.Grant(context.Background(), devicePrincipal("d1"), hgEntitlement("g1"))
+	if err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	if annos == nil {
+		t.Error("grant: want rate-limit annotations, got nil")
+	}
+
+	if fake.actionParams == nil {
+		t.Fatal("grant: no upstream PerformGroupAction call recorded")
+	}
+	if fake.actionParams.ActionName != "add-hosts" {
+		t.Errorf("ActionName = %q, want add-hosts", fake.actionParams.ActionName)
+	}
+	if fake.actionParams.DisableHostnameCheck == nil || !*fake.actionParams.DisableHostnameCheck {
+		t.Errorf("DisableHostnameCheck = %v, want true", fake.actionParams.DisableHostnameCheck)
+	}
+	body := fake.actionParams.Body
+	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
+		t.Errorf("Body.Ids = %v, want [g1]", body)
+	}
+	if len(body.ActionParameters) != 1 || *body.ActionParameters[0].Value != "device_id:'d1'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'d1'", body.ActionParameters)
+	}
+
+	// Conflict on duplicate add maps to GrantAlreadyExists, nil error.
+	h.client = &fakeHostGroupClient{actionErr: errors.New("409 conflict")}
+	annos, err = h.Grant(context.Background(), devicePrincipal("d1"), hgEntitlement("g1"))
+	if err != nil {
+		t.Fatalf("conflict grant: %v", err)
+	}
+	found := false
+	for _, a := range annos {
+		if a.MessageIs(&v2.GrantAlreadyExists{}) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("conflict grant: want GrantAlreadyExists annotation, got %v", annos)
+	}
+}
+
+func TestHostGroup_GrantRevoke_Guards(t *testing.T) {
+	fake := &fakeHostGroupClient{}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	userPrincipal := v2.Resource_builder{
+		Id: v2.ResourceId_builder{ResourceType: resourceTypeUser.Id, Resource: "u1"}.Build(),
+	}.Build()
+
+	if _, err := h.Grant(context.Background(), userPrincipal, hgEntitlement("g1")); err == nil {
+		t.Error("grant with user principal: want InvalidArgument error, got nil")
+	}
+	if fake.actionCalls != 0 {
+		t.Errorf("grant with user principal: %d upstream calls, want 0", fake.actionCalls)
+	}
+
+	noExternal := v2.Resource_builder{
+		Id: v2.ResourceId_builder{ResourceType: resourceTypeDevice.Id, Resource: "d1"}.Build(),
+	}.Build()
+	if _, err := h.Grant(context.Background(), noExternal, hgEntitlement("g1")); err == nil || !strings.Contains(err.Error(), "external id") {
+		t.Errorf("grant with nil external id: want 'external id' error, got %v", err)
+	}
+	if fake.actionCalls != 0 {
+		t.Errorf("grant with nil external id: %d upstream calls, want 0", fake.actionCalls)
+	}
+
+	if _, err := h.Revoke(context.Background(), v2.Grant_builder{
+		Principal:  userPrincipal,
+		Entitlement: hgEntitlement("g1"),
+	}.Build()); err == nil {
+		t.Error("revoke with user principal: want InvalidArgument error, got nil")
+	}
+	if fake.actionCalls != 0 {
+		t.Errorf("revoke with user principal: %d upstream calls, want 0", fake.actionCalls)
+	}
+
+	grantNoExternal := v2.Grant_builder{Principal: noExternal, Entitlement: hgEntitlement("g1")}.Build()
+	if _, err := h.Revoke(context.Background(), grantNoExternal); err == nil || !strings.Contains(err.Error(), "external id") {
+		t.Errorf("revoke with nil external id: want 'external id' error, got %v", err)
+	}
+	if fake.actionCalls != 0 {
+		t.Errorf("revoke with nil external id: %d upstream calls, want 0", fake.actionCalls)
+	}
+}
+
+func TestHostGroup_Revoke_NotFound(t *testing.T) {
+	fake := &fakeHostGroupClient{actionErr: errors.New("404 not found")}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+	h.client = fake
+
+	annos, err := h.Revoke(context.Background(), v2.Grant_builder{
+		Principal:  devicePrincipal("d1"),
+		Entitlement: hgEntitlement("g1"),
+	}.Build())
+	if err != nil {
+		t.Fatalf("revoke not-found: %v", err)
+	}
+	if len(annos) != 0 {
+		t.Errorf("revoke not-found: want nil annotations, got %v", annos)
+	}
+}
+
+func TestHostGroup_Grants_MemberPaginationAndErrors(t *testing.T) {
+	// Member with nil DeviceID is an error, never a skip.
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: &fakeHostGroupClient{members: hgMembersPayload(&models.DeviceDevice{})}}
+
+	res := v2.Resource_builder{
+		Id: v2.ResourceId_builder{ResourceType: resourceTypeHostGroup.Id, Resource: "g1"}.Build(),
+	}.Build()
+
+	if _, _, err := h.Grants(context.Background(), res, rs.SyncOpAttrs{}); err == nil || !strings.Contains(err.Error(), "no device id") {
+		t.Errorf("nil device id member: want error, got %v", err)
+	}
+
+	// Valid members become one device grant per member.
+	d1, d2 := "d1", "d2"
+	h.client = &fakeHostGroupClient{members: hgMembersPayload(
+		&models.DeviceDevice{DeviceID: &d1},
+		&models.DeviceDevice{DeviceID: &d2},
+	)}
+
+	grants, results, err := h.Grants(context.Background(), res, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("grants: %v", err)
+	}
+	if len(grants) != 2 {
+		t.Fatalf("grants count = %d, want 2", len(grants))
+	}
+	for i, want := range []string{"d1", "d2"} {
+		g := grants[i]
+		if !strings.Contains(g.Entitlement.GetId(), "member") {
+			t.Errorf("grants[%d] entitlement id = %q, want member entitlement", i, g.Entitlement.GetId())
+		}
+		if g.Principal.Id.ResourceType != resourceTypeDevice.Id {
+			t.Errorf("grants[%d] principal type = %q, want device", i, g.Principal.Id.ResourceType)
+		}
+		if g.Principal.Id.Resource != want {
+			t.Errorf("grants[%d] principal id = %q, want %s", i, g.Principal.Id.Resource, want)
+		}
+	}
+	if results == nil {
+		t.Error("grants: want non-nil SyncOpResults")
+	}
+	if results.NextPageToken != "" {
+		t.Errorf("grants nil pagination: NextPageToken = %q, want empty", results.NextPageToken)
+	}
+}
+
+func TestPagination_Tokens(t *testing.T) {
+	// host_group.List: Total > offset+page → non-empty token.
+	paged := host_group.NewQueryCombinedHostGroupsOK()
+	paged.Payload = &models.HostGroupsRespV1{
+		Resources: []*models.HostGroupsHostGroupV1{{ID: new("g1")}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+	}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: &fakeHostGroupClient{combinedGroups: paged}}
+
+	rv, results, err := h.List(context.Background(), nil, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group list: %v", err)
+	}
+	if len(rv) != 1 || results.NextPageToken == "" {
+		t.Errorf("host group list first page: rv=%d token=%q, want resources and a token", len(rv), results.NextPageToken)
+	}
+
+	// LastPage() true → empty token.
+	paged.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
+	_, results, err = h.List(context.Background(), nil, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group list last page: %v", err)
+	}
+	if results.NextPageToken != "" {
+		t.Errorf("host group list last page: token = %q, want empty", results.NextPageToken)
+	}
+
+	// Meta.Pagination nil → empty token.
+	_, results, err = h.List(context.Background(), nil, rs.SyncOpAttrs{})
+	paged.Payload.Meta.Pagination = nil
+	_, results, err = h.List(context.Background(), nil, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group list nil pagination: %v", err)
+	}
+	if results.NextPageToken != "" {
+		t.Errorf("host group list nil pagination: token = %q, want empty", results.NextPageToken)
+	}
+
+	// host_group.Grants: paginated members → non-empty token.
+	membersPaged := host_group.NewQueryCombinedGroupMembersOK()
+	d1 := "d1"
+	membersPaged.Payload = &models.HostGroupsMembersRespV1{
+		Resources: []*models.DeviceDevice{{DeviceID: &d1}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+	}
+	h.client = &fakeHostGroupClient{members: membersPaged}
+	gres := v2.Resource_builder{
+		Id: v2.ResourceId_builder{ResourceType: resourceTypeHostGroup.Id, Resource: "g1"}.Build(),
+	}.Build()
+	_, results, err = h.Grants(context.Background(), gres, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group grants: %v", err)
+	}
+	if results.NextPageToken == "" {
+		t.Error("host group grants first page: want non-empty token")
+	}
+
+	membersPaged.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
+	_, results, err = h.Grants(context.Background(), gres, rs.SyncOpAttrs{})
+	if err != nil {
+		t.Fatalf("host group grants last page: %v", err)
+	}
+	if results.NextPageToken != "" {
+		t.Errorf("host group grants last page: token = %q, want empty", results.NextPageToken)
+	}
+
+	// device.List shares the same skeleton; see device_test.go for the
+	// two-phase variant.
+}
