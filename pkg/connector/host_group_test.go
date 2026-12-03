@@ -305,7 +305,6 @@ func TestPagination_Tokens(t *testing.T) {
 	}
 
 	// Meta.Pagination nil → empty token.
-	_, results, err = h.List(context.Background(), nil, rs.SyncOpAttrs{})
 	paged.Payload.Meta.Pagination = nil
 	_, results, err = h.List(context.Background(), nil, rs.SyncOpAttrs{})
 	if err != nil {

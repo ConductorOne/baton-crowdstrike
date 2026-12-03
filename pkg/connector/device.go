@@ -130,7 +130,7 @@ func (d *deviceResourceType) List(ctx context.Context, _ *v2.ResourceId, opts rs
 		rv = append(rv, dr)
 	}
 
-	if resp.Payload.Meta.Pagination == nil {
+	if resp.Payload.Meta == nil || resp.Payload.Meta.Pagination == nil {
 		return rv, &rs.SyncOpResults{Annotations: annos}, nil
 	}
 
