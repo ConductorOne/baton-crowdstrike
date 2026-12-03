@@ -14,7 +14,7 @@ import (
 	fClient "github.com/crowdstrike/gofalcon/falcon/client"
 	"github.com/crowdstrike/gofalcon/falcon/client/host_group"
 	"github.com/crowdstrike/gofalcon/falcon/models"
-	"github.com/go-openapi/swag"
+	"github.com/go-openapi/swag/conv"
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -241,7 +241,7 @@ func (h *hostGroupResourceType) Grant(ctx context.Context, principal *v2.Resourc
 		return nil, uhttp.WrapErrors(codes.InvalidArgument, "only devices can be granted host group membership")
 	}
 
-	deviceID := principal.GetExternalId().GetId()
+	deviceID := resourceExternalIDOf(principal)
 	if deviceID == "" {
 		return nil, uhttp.WrapErrors(codes.InvalidArgument, fmt.Sprintf("device principal %s has no external id", principal.Id.Resource))
 	}
@@ -270,7 +270,7 @@ func (h *hostGroupResourceType) Revoke(ctx context.Context, grant *v2.Grant) (an
 		return nil, uhttp.WrapErrors(codes.InvalidArgument, "only devices can have host group membership revoked")
 	}
 
-	deviceID := principal.GetExternalId().GetId()
+	deviceID := resourceExternalIDOf(principal)
 	if deviceID == "" {
 		return nil, uhttp.WrapErrors(codes.InvalidArgument, fmt.Sprintf("device principal %s has no external id", principal.Id.Resource))
 	}
@@ -295,7 +295,7 @@ func buildPerformGroupActionBody(groupID, deviceID string) *models.MsaEntityActi
 	return &models.MsaEntityActionRequestV2{
 		Ids: []string{groupID},
 		ActionParameters: []*models.MsaspecActionParameter{
-			{Name: swag.String("filter"), Value: swag.String(fmt.Sprintf("device_id:'%s'", deviceID))},
+			{Name: conv.Pointer("filter"), Value: conv.Pointer(fmt.Sprintf("device_id:'%s'", deviceID))},
 		},
 	}
 }
@@ -312,7 +312,7 @@ func buildPerformGroupActionBody(groupID, deviceID string) *models.MsaEntityActi
 func (h *hostGroupResourceType) performGroupAction(ctx context.Context, isGrant bool, actionName, groupID, deviceID string) (annotations.Annotations, error) {
 	resp, err := h.client.PerformGroupAction(&host_group.PerformGroupActionParams{
 		ActionName:           actionName,
-		DisableHostnameCheck: swag.Bool(true), // params-struct field, NOT body (vendored perform_group_action_parameters.go)
+		DisableHostnameCheck: conv.Pointer(true), // params-struct field, NOT body (vendored perform_group_action_parameters.go)
 		Body:                 buildPerformGroupActionBody(groupID, deviceID),
 		Context:              ctx,
 	})

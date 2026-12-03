@@ -10,7 +10,7 @@ import (
 	fClient "github.com/crowdstrike/gofalcon/falcon/client"
 	"github.com/crowdstrike/gofalcon/falcon/client/hosts"
 	"github.com/crowdstrike/gofalcon/falcon/models"
-	"github.com/go-openapi/swag"
+	"github.com/go-openapi/swag/conv"
 )
 
 // deviceClient is the subset of the CrowdStrike hosts API this syncer uses;
@@ -82,7 +82,7 @@ func (d *deviceResourceType) List(ctx context.Context, _ *v2.ResourceId, opts rs
 		Context: ctx,
 	}
 	if cursor != "" {
-		params.Offset = swag.String(cursor)
+		params.Offset = conv.Pointer(cursor)
 	}
 
 	resp, err := d.client.QueryDevicesByFilterScroll(params)

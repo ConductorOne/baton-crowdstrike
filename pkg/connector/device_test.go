@@ -10,7 +10,7 @@ import (
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/crowdstrike/gofalcon/falcon/client/hosts"
 	"github.com/crowdstrike/gofalcon/falcon/models"
-	"github.com/go-openapi/swag"
+	"github.com/go-openapi/swag/conv"
 )
 
 type fakeDeviceClient struct {
@@ -76,7 +76,7 @@ func scrollOK(ids []string, cursor string) *hosts.QueryDevicesByFilterScrollOK {
 	ok := hosts.NewQueryDevicesByFilterScrollOK()
 	paging := &models.DeviceapiDevicePaging{}
 	if cursor != "" {
-		paging.Offset = swag.String(cursor)
+		paging.Offset = conv.Pointer(cursor)
 	}
 	ok.Payload = &models.DeviceapiDeviceResponse{
 		Resources: ids,

@@ -12,6 +12,26 @@ import (
 
 var ResourcesPageSize int64 = 50
 
+// resourceExternalID attaches the external id to a resource. Resource.ExternalId
+// is marked deprecated in c1/connector/v2/resource.proto ("no longer used") with
+// no replacement in the vendored baton-sdk, so all access is centralized in
+// resourceExternalID / resourceExternalIDOf.
+func resourceExternalID(r *v2.Resource, id string) *v2.Resource {
+	r.ExternalId = &v2.ExternalId{Id: id} //nolint:staticcheck // no non-deprecated replacement in vendored baton-sdk
+	return r
+}
+
+func resourceExternalIDOf(r *v2.Resource) string {
+	if r == nil {
+		return ""
+	}
+	ext := r.ExternalId //nolint:staticcheck // no non-deprecated replacement in vendored baton-sdk
+	if ext == nil {
+		return ""
+	}
+	return ext.Id
+}
+
 func validateEmail(email string) bool {
 	_, err := mail.ParseAddress(email)
 
