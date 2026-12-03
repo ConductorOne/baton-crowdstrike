@@ -83,13 +83,13 @@ baton resources
 | Shadow MCP Servers   | Yes (opt-in) | No                                                 |
 | Endpoint Users       | Yes (opt-in) | No                                                 |
 | AI Coding Tools      | Yes (opt-in) | No                                                 |
-| Host Groups          | Yes (opt-in) | Yes (create / delete)                              |
+| Host Groups          | Yes (opt-in) | Yes (grant / revoke device membership)             |
 | Devices              | Yes (opt-in) | No (synced read-only)                              |
 | Identity Risk Scores | Yes (opt-in) | No (synced read-only)                              |
 
 # Provisioning
 
-Provisioning actions require the `--provisioning` (`-p`) flag and **User Management: Write** scope. Resource IDs (UUIDs) can be found via `baton resources` after a sync.
+Provisioning actions require the `--provisioning` (`-p`) flag and **User Management: Write** scope. Resource IDs (UUIDs) can be found via `baton resources` after a sync. Granting or revoking device membership on host groups additionally requires **Host Groups: Write** scope.
 
 ## Create / delete a user account
 
