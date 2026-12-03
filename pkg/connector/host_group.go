@@ -18,6 +18,7 @@ import (
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 )
 
 const hostGroupMembership = "member"
@@ -42,7 +43,7 @@ type hostGroupResourceType struct {
 	client       hostGroupClient
 }
 
-func hostGroupBuilder(client *fClient.CrowdStrikeAPISpecification) *hostGroupResourceType {
+func hostGroupBuilder(client *fClient.CrowdStrikeAPISpecification, skipDeviceResourceType bool) *hostGroupResourceType {
 	// client.HostGroup is the vendored host_group.ClientService, which satisfies
 	// the hostGroupClient seam above. A nil spec (zero-value Connector in tests)
 	// yields a nil client; registration only ever reads ResourceType.
@@ -50,7 +51,16 @@ func hostGroupBuilder(client *fClient.CrowdStrikeAPISpecification) *hostGroupRes
 	if client != nil {
 		hg = client.HostGroup
 	}
-	return &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: hg}
+	// The type's only grants are device memberships, so when device is excluded
+	// from the sync the grants pass is skipped too. Clone the package var (a
+	// CLONE, never mutated — mirrors user.go's guard shape).
+	rt := proto.Clone(resourceTypeHostGroup).(*v2.ResourceType)
+	if skipDeviceResourceType {
+		annos := annotations.Annotations(rt.GetAnnotations())
+		annos.Update(&v2.SkipGrants{})
+		rt.Annotations = annos
+	}
+	return &hostGroupResourceType{resourceType: rt, client: hg}
 }
 
 func (h *hostGroupResourceType) ResourceType(ctx context.Context) *v2.ResourceType {
@@ -154,7 +164,7 @@ func (h *hostGroupResourceType) Entitlements(ctx context.Context, resource *v2.R
 	assignmentOptions := []ent.EntitlementOption{
 		ent.WithGrantableTo(resourceTypeDevice),
 		ent.WithDisplayName(fmt.Sprintf("%s Member %s", resource.DisplayName, hostGroupMembership)),
-		ent.WithDescription(fmt.Sprintf("Membership of device %s in CrowdStrike host group %s", resource.DisplayName, resource.DisplayName)),
+		ent.WithDescription(fmt.Sprintf("Membership in CrowdStrike host group %s", resource.DisplayName)),
 	}
 
 	rv = append(rv, ent.NewAssignmentEntitlement(
@@ -308,7 +318,9 @@ func buildPerformGroupActionBody(groupID, deviceID string) *models.MsaEntityActi
 // no annotations on the error path, so nil, nil is correct there). A not-found
 // on GRANT is never mapped: a 404 on add-hosts means the group (or the API
 // surface) is gone, and returning success would record membership that does
-// not exist upstream — the error propagates via wrapCrowdStrikeError.
+// not exist upstream — the error propagates via wrapCrowdStrikeError. A 2xx
+// payload is also inspected for in-band per-entity Errors
+// (models.HostGroupsRespV1.Errors); any in-band error fails closed the same way.
 func (h *hostGroupResourceType) performGroupAction(ctx context.Context, isGrant bool, actionName, groupID, deviceID string) (annotations.Annotations, error) {
 	resp, err := h.client.PerformGroupAction(&host_group.PerformGroupActionParams{
 		ActionName:           actionName,
@@ -327,6 +339,21 @@ func (h *hostGroupResourceType) performGroupAction(ctx context.Context, isGrant 
 			return nil, nil // duplicate-remove: already-revoked success
 		}
 		return nil, wrapCrowdStrikeError(err, fmt.Sprintf("host group %s: failed to perform group action", actionName))
+	}
+
+	// A 2xx response can still carry per-entity failures in the payload's
+	// in-band Errors array (models.HostGroupsRespV1.Errors); treat any as an
+	// error so a failed add/remove is never recorded as success.
+	if resp.Payload != nil {
+		for _, apiErr := range resp.Payload.Errors {
+			if apiErr == nil {
+				continue
+			}
+			return nil, wrapCrowdStrikeError(
+				fmt.Errorf("in-band error (code %d): %s", conv.Value(apiErr.Code), conv.Value(apiErr.Message)),
+				fmt.Sprintf("host group %s: failed to perform group action", actionName),
+			)
+		}
 	}
 
 	return WithRateLimitAnnotations(NewRateLimitInfo(resp.XRateLimitLimit, resp.XRateLimitRemaining)), nil

@@ -26,6 +26,10 @@ type Connector struct {
 	// filter. Named for the skip condition so the zero value is safe: main.go
 	// registers a zero-value Connector{} as the capabilities factory.
 	skipRoleResourceType bool
+	// skipDeviceResourceType reports whether device is excluded from the sync
+	// filter; host_group grants have device principals, so they must be skipped
+	// when device is not synced. Zero value is safe (see skipRoleResourceType).
+	skipDeviceResourceType bool
 }
 
 func (o *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.ResourceSyncerV2 {
@@ -40,7 +44,7 @@ func (o *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.Reso
 		mcpServerBuilder(o.client, mcpSrc),
 		endpointUserBuilder(mcpSrc),
 		aiToolBuilder(mcpSrc),
-		hostGroupBuilder(o.client),
+		hostGroupBuilder(o.client, o.skipDeviceResourceType),
 		deviceBuilder(o.client),
 	}
 }
@@ -182,6 +186,7 @@ func New(ctx context.Context, cc *cfg.Crowdstrike, opts *cli.ConnectorOpts) (con
 		host:               host,
 		ingestPasswordRisk: cc.CrowdstrikeIngestPasswordRisk,
 		// nil opts means no filter, so nothing is skipped.
-		skipRoleResourceType: opts != nil && !opts.WillSyncResourceType(RoleResourceTypeID),
+		skipRoleResourceType:   opts != nil && !opts.WillSyncResourceType(RoleResourceTypeID),
+		skipDeviceResourceType: opts != nil && !opts.WillSyncResourceType(DeviceResourceTypeID),
 	}, nil, nil
 }

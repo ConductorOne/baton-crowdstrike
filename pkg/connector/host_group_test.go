@@ -33,6 +33,7 @@ type fakeHostGroupClient struct {
 	membersErr         error
 	actionParams       *host_group.PerformGroupActionParams
 	actionErr          error
+	actionPayload      *models.HostGroupsRespV1
 	actionCalls        int
 	memberCalls        int
 	combinedGroupCalls int
@@ -59,7 +60,9 @@ func (f *fakeHostGroupClient) PerformGroupAction(params *host_group.PerformGroup
 	if f.actionErr != nil {
 		return nil, f.actionErr
 	}
-	return host_group.NewPerformGroupActionOK(), nil
+	ok := host_group.NewPerformGroupActionOK()
+	ok.Payload = f.actionPayload
+	return ok, nil
 }
 
 // hgPayload builds a combined-host-groups response with NO meta block,
@@ -565,5 +568,59 @@ func TestHostGroup_Revoke_Conflict(t *testing.T) {
 	}
 	if len(annos) != 0 {
 		t.Errorf("revoke conflict: want nil annotations, got %v", annos)
+	}
+}
+
+// host_group's only grants are device memberships, so when device is excluded
+// from the sync the grants pass is skipped (mirrors user.go's role guard).
+func TestHostGroupResourceType_SkipAnnotation(t *testing.T) {
+	inScope := hostGroupBuilder(nil, false).ResourceType(context.Background())
+	if hasGuardAnno(inScope, &v2.SkipGrants{}) {
+		t.Fatalf("device in scope: want no SkipGrants, got %v", inScope.GetAnnotations())
+	}
+
+	filtered := hostGroupBuilder(nil, true).ResourceType(context.Background())
+	if !hasGuardAnno(filtered, &v2.SkipGrants{}) {
+		t.Fatalf("device filtered: want SkipGrants, got %v", filtered.GetAnnotations())
+	}
+
+	if hasGuardAnno(resourceTypeHostGroup, &v2.SkipGrants{}) {
+		t.Fatal("package-level resourceTypeHostGroup was mutated")
+	}
+}
+
+func TestHostGroupResourceType_ZeroValueConnector_DoesNotSkipGrants(t *testing.T) {
+	for _, s := range (&Connector{}).ResourceSyncers(context.Background()) {
+		rt := s.ResourceType(context.Background())
+		if rt.GetId() != resourceTypeHostGroup.GetId() {
+			continue
+		}
+		if hasGuardAnno(rt, &v2.SkipGrants{}) {
+			t.Fatal("zero-value Connector advertised SkipGrants")
+		}
+	}
+}
+
+// A 2xx PerformGroupAction payload that carries an in-band Errors entry must
+// be treated as a failure, not as success.
+func TestPerformGroupAction_InBandError(t *testing.T) {
+	msg := "some hosts were not added"
+	code := int32(404)
+	fake := &fakeHostGroupClient{actionPayload: &models.HostGroupsRespV1{
+		Errors: []*models.MsaAPIError{{Code: &code, Message: &msg}},
+	}}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	if _, err := h.Grant(context.Background(), devicePrincipal(validAID), hgEntitlement("g1")); err == nil {
+		t.Fatal("in-band error payload: want error, got nil")
+	}
+}
+
+func TestPerformGroupAction_CleanPayloadSuccess(t *testing.T) {
+	fake := &fakeHostGroupClient{actionPayload: &models.HostGroupsRespV1{}}
+	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
+
+	if _, err := h.Grant(context.Background(), devicePrincipal(validAID), hgEntitlement("g1")); err != nil {
+		t.Fatalf("clean payload: %v", err)
 	}
 }
