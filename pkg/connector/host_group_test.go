@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -15,6 +16,15 @@ import (
 	"github.com/crowdstrike/gofalcon/falcon/client/host_group"
 	"github.com/crowdstrike/gofalcon/falcon/models"
 )
+
+// int32Checked converts a page-size int64 to int32 with an explicit bounds
+// check (gosec G115); tests only ever use the small ResourcesPageSize value.
+func int32Checked(v int64) int32 {
+	if v < math.MinInt32 || v > math.MaxInt32 {
+		panic("int32Checked: out of int32 range")
+	}
+	return int32(v)
+}
 
 type fakeHostGroupClient struct {
 	combinedGroups     *host_group.QueryCombinedHostGroupsOK
@@ -71,10 +81,12 @@ func hgMembersPayload(devs ...*models.DeviceDevice) *host_group.QueryCombinedGro
 const validAID = "0123456789abcdef0123456789abcdef"
 
 func devicePrincipal(id string) *v2.Resource {
-	return v2.Resource_builder{
-		Id:         v2.ResourceId_builder{ResourceType: resourceTypeDevice.Id, Resource: id}.Build(),
-		ExternalId: &v2.ExternalId{Id: id},
-	}.Build()
+	return resourceExternalID(
+		v2.Resource_builder{
+			Id: v2.ResourceId_builder{ResourceType: resourceTypeDevice.Id, Resource: id}.Build(),
+		}.Build(),
+		id,
+	)
 }
 
 func hgEntitlement(groupID string) *v2.Entitlement {
@@ -94,8 +106,8 @@ func TestHostGroupResource_Mapping(t *testing.T) {
 	if res.Id.Resource != "g1" {
 		t.Errorf("resource id = %q, want g1", res.Id.Resource)
 	}
-	if res.GetExternalId().GetId() != "g1" {
-		t.Errorf("external id = %q, want g1", res.GetExternalId().GetId())
+	if ext := resourceExternalIDOf(res); ext != "g1" {
+		t.Errorf("external id = %q, want g1", ext)
 	}
 	if res.DisplayName != "web-servers" {
 		t.Errorf("display name = %q, want web-servers", res.DisplayName)
@@ -342,7 +354,7 @@ func TestPagination_Tokens(t *testing.T) {
 	paged := host_group.NewQueryCombinedHostGroupsOK()
 	paged.Payload = &models.HostGroupsRespV1{
 		Resources: []*models.HostGroupsHostGroupV1{{ID: new("g1")}},
-		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32Checked(ResourcesPageSize)), Offset: new(int32(0))}},
 	}
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: &fakeHostGroupClient{combinedGroups: paged}}
 
@@ -355,7 +367,7 @@ func TestPagination_Tokens(t *testing.T) {
 	}
 
 	// LastPage() true → empty token.
-	paged.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
+	paged.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32Checked(ResourcesPageSize)), Offset: new(int32(0))}
 	_, results, err = h.List(context.Background(), nil, rs.SyncOpAttrs{})
 	if err != nil {
 		t.Fatalf("host group list last page: %v", err)
@@ -379,7 +391,7 @@ func TestPagination_Tokens(t *testing.T) {
 	d1 := "d1"
 	membersPaged.Payload = &models.HostGroupsMembersRespV1{
 		Resources: []*models.DeviceDevice{{DeviceID: &d1}},
-		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32Checked(ResourcesPageSize)), Offset: new(int32(0))}},
 	}
 	h.client = &fakeHostGroupClient{members: membersPaged}
 	gres := v2.Resource_builder{
@@ -393,7 +405,7 @@ func TestPagination_Tokens(t *testing.T) {
 		t.Error("host group grants first page: want non-empty token")
 	}
 
-	membersPaged.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}
+	membersPaged.Payload.Meta.Pagination = &models.MsaPaging{Total: new(int64(50)), Limit: new(int32Checked(ResourcesPageSize)), Offset: new(int32(0))}
 	_, results, err = h.Grants(context.Background(), gres, rs.SyncOpAttrs{})
 	if err != nil {
 		t.Fatalf("host group grants last page: %v", err)
@@ -429,8 +441,14 @@ func TestHostGroup_Revoke_PerformGroupActionParams(t *testing.T) {
 	if body == nil || len(body.Ids) != 1 || body.Ids[0] != "g1" {
 		t.Errorf("Body.Ids = %v, want [g1]", body)
 	}
-	if len(body.ActionParameters) != 1 || body.ActionParameters[0].Name == nil || *body.ActionParameters[0].Name != "filter" || body.ActionParameters[0].Value == nil || *body.ActionParameters[0].Value != "device_id:'"+validAID+"'" {
-		t.Errorf("Body.ActionParameters = %v, want filter device_id:'"+validAID+"'", body.ActionParameters)
+	apid := func() *models.MsaspecActionParameter {
+		if len(body.ActionParameters) != 1 {
+			return nil
+		}
+		return body.ActionParameters[0]
+	}()
+	if apid == nil || apid.Name == nil || *apid.Name != "filter" || apid.Value == nil || *apid.Value != "device_id:'"+validAID+"'" {
+		t.Errorf("Body.ActionParameters = %v, want filter device_id:'%s'", body.ActionParameters, validAID)
 	}
 }
 
@@ -443,7 +461,7 @@ func TestPagination_ResumeFromToken(t *testing.T) {
 	gid := "g1"
 	paged.Payload = &models.HostGroupsRespV1{
 		Resources: []*models.HostGroupsHostGroupV1{{ID: &gid}},
-		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32Checked(ResourcesPageSize)), Offset: new(int32(0))}},
 	}
 	fake := &fakeHostGroupClient{combinedGroups: paged}
 	h := &hostGroupResourceType{resourceType: resourceTypeHostGroup, client: fake}
@@ -473,7 +491,7 @@ func TestPagination_ResumeFromToken(t *testing.T) {
 	d1 := "d1"
 	members.Payload = &models.HostGroupsMembersRespV1{
 		Resources: []*models.DeviceDevice{{DeviceID: &d1}},
-		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32(ResourcesPageSize)), Offset: new(int32(0))}},
+		Meta:      &models.MsaMetaInfo{Pagination: &models.MsaPaging{Total: new(int64(120)), Limit: new(int32Checked(ResourcesPageSize)), Offset: new(int32(0))}},
 	}
 	fake = &fakeHostGroupClient{members: members}
 	h.client = fake

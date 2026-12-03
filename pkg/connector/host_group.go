@@ -203,7 +203,7 @@ func (h *hostGroupResourceType) Grants(ctx context.Context, resource *v2.Resourc
 			return nil, nil, fmt.Errorf("host group grants: failed to create device resource id: %w", err)
 		}
 
-		deviceRes := v2.Resource_builder{Id: deviceResID, ExternalId: &v2.ExternalId{Id: *dev.DeviceID}}.Build()
+		deviceRes := resourceExternalID(v2.Resource_builder{Id: deviceResID}.Build(), *dev.DeviceID)
 		rv = append(rv, grant.NewGrant(resource, hostGroupMembership, deviceRes))
 	}
 

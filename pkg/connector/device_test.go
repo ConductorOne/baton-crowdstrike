@@ -46,8 +46,8 @@ func TestDeviceResource_Mapping(t *testing.T) {
 	if res.Id.Resource != "a1" {
 		t.Errorf("resource id = %q, want a1", res.Id.Resource)
 	}
-	if res.GetExternalId().GetId() != "a1" {
-		t.Errorf("external id = %q, want a1", res.GetExternalId().GetId())
+	if ext := resourceExternalIDOf(res); ext != "a1" {
+		t.Errorf("external id = %q, want a1", ext)
 	}
 	if res.DisplayName != "h" {
 		t.Errorf("display name = %q, want h", res.DisplayName)
