@@ -26,6 +26,10 @@ type Connector struct {
 	// filter. Named for the skip condition so the zero value is safe: main.go
 	// registers a zero-value Connector{} as the capabilities factory.
 	skipRoleResourceType bool
+	// skipDeviceResourceType reports whether device is excluded from the sync
+	// filter; host_group grants have device principals, so they must be skipped
+	// when device is not synced. Zero value is safe (see skipRoleResourceType).
+	skipDeviceResourceType bool
 }
 
 func (o *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.ResourceSyncerV2 {
@@ -40,13 +44,15 @@ func (o *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.Reso
 		mcpServerBuilder(o.client, mcpSrc),
 		endpointUserBuilder(mcpSrc),
 		aiToolBuilder(mcpSrc),
+		hostGroupBuilder(o.client, o.skipDeviceResourceType),
+		deviceBuilder(o.client),
 	}
 }
 
 func (o *Connector) Metadata(ctx context.Context) (*v2.ConnectorMetadata, error) {
 	return &v2.ConnectorMetadata{
 		DisplayName: "CrowdStrike",
-		Description: "Connector syncing CrowdStrike users, roles, identity risk scores, optional shadow MCP / AI tool inventory, and endpoint users to Baton.",
+		Description: "Connector syncing CrowdStrike users, roles, host groups, devices, identity risk scores, optional shadow MCP / AI tool inventory, and endpoint users to Baton.",
 		AccountCreationSchema: &v2.ConnectorAccountCreationSchema{
 			FieldMap: map[string]*v2.ConnectorAccountCreationSchema_Field{
 				"email": {
@@ -180,6 +186,7 @@ func New(ctx context.Context, cc *cfg.Crowdstrike, opts *cli.ConnectorOpts) (con
 		host:               host,
 		ingestPasswordRisk: cc.CrowdstrikeIngestPasswordRisk,
 		// nil opts means no filter, so nothing is skipped.
-		skipRoleResourceType: opts != nil && !opts.WillSyncResourceType(RoleResourceTypeID),
+		skipRoleResourceType:   opts != nil && !opts.WillSyncResourceType(RoleResourceTypeID),
+		skipDeviceResourceType: opts != nil && !opts.WillSyncResourceType(DeviceResourceTypeID),
 	}, nil, nil
 }
