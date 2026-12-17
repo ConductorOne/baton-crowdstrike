@@ -36,7 +36,7 @@ func (o *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.Reso
 	return []connectorbuilder.ResourceSyncerV2{
 		userBuilder(o.client, o.skipRoleResourceType),
 		roleBuilder(o.client),
-		profileGroupBuilder(o.client, o.httpClient, o.host),
+		profileGroupBuilder(o.httpClient, o.host),
 		securityInsightBuilder(o.client, o.httpClient, o.host, o.ingestPasswordRisk),
 		mcpServerBuilder(o.client, mcpSrc),
 		endpointUserBuilder(mcpSrc),

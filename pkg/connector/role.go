@@ -140,7 +140,7 @@ func (r *roleResourceType) Grant(ctx context.Context, principal *v2.Resource, en
 	userID := principal.Id.Resource
 	roleID := entitlement.Resource.Id.Resource
 
-	cid, err := userCID(ctx, r.client, userID)
+	cid, err := r.userCID(ctx, userID)
 	if err != nil {
 		return nil, wrapCrowdStrikeError(err, "crowdstrike-connector grant: failed to resolve customer id")
 	}
@@ -191,7 +191,7 @@ func (r *roleResourceType) Revoke(ctx context.Context, grant *v2.Grant) (annotat
 	userID := principal.Id.Resource
 	roleID := entitlement.Resource.Id.Resource
 
-	cid, err := userCID(ctx, r.client, userID)
+	cid, err := r.userCID(ctx, userID)
 	if err != nil {
 		return nil, wrapCrowdStrikeError(err, "crowdstrike-connector revoke: failed to resolve customer id")
 	}
@@ -225,10 +225,10 @@ func (r *roleResourceType) Revoke(ctx context.Context, grant *v2.Grant) (annotat
 }
 
 // userCID resolves the CrowdStrike customer ID (CID) for a user. The
-// user-role-actions and profile group user actions take the CID alongside
-// the user UUID to scope the change.
-func userCID(ctx context.Context, client *fClient.CrowdStrikeAPISpecification, userUUID string) (string, error) {
-	user, err := getUserByUUID(ctx, client, userUUID)
+// user-role-actions endpoint requires the CID alongside the user UUID to
+// scope the grant/revoke, and CrowdStrike rejects the request without it.
+func (r *roleResourceType) userCID(ctx context.Context, userUUID string) (string, error) {
+	user, err := getUserByUUID(ctx, r.client, userUUID)
 	if err != nil {
 		return "", err
 	}

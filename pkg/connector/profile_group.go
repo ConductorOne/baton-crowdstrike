@@ -16,7 +16,6 @@ import (
 	"github.com/conductorone/baton-sdk/pkg/types/grant"
 	rs "github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/conductorone/baton-sdk/pkg/uhttp"
-	fClient "github.com/crowdstrike/gofalcon/falcon/client"
 	"github.com/crowdstrike/gofalcon/falcon/models"
 	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
 	"go.uber.org/zap"
@@ -127,15 +126,14 @@ func (c *profileGroupClient) getMembers(ctx context.Context, groupID string) ([]
 	return nil, rl, fmt.Errorf("profile group %s missing from members response", groupID)
 }
 
-func (c *profileGroupClient) changeMembership(ctx context.Context, action, groupID, cid, userUUID string) (RateLimitInfo, error) {
+func (c *profileGroupClient) changeMembership(ctx context.Context, action, groupID, userUUID string) (RateLimitInfo, error) {
 	q := url.Values{}
 	q.Set("action_name", action)
 
-	cidParam, userParam := "cid", "user_uuid"
+	userParam := "user_uuid"
 	body := &models.MsaEntityActionRequestV2{
 		Ids: []string{groupID},
 		ActionParameters: []*models.MsaspecActionParameter{
-			{Name: &cidParam, Value: &cid},
 			{Name: &userParam, Value: &userUUID},
 		},
 	}
@@ -143,8 +141,8 @@ func (c *profileGroupClient) changeMembership(ctx context.Context, action, group
 	return c.do(ctx, http.MethodPost, "/user-management/entities/group-users-actions/v1", q, body, nil)
 }
 
-// classifyProfileGroupError maps the 400 responses CrowdStrike uses for a
-// missing group or user, which uhttp would otherwise report as InvalidArgument.
+// classifyProfileGroupError maps CrowdStrike's 400 for a missing profile group
+// to NotFound and gives a missing user a clearer InvalidArgument message.
 func classifyProfileGroupError(err error, operation string) error {
 	msg := strings.ToLower(err.Error())
 	badRequest := status.Code(err) == codes.InvalidArgument
@@ -171,7 +169,6 @@ func syncReadError(err error, operation string) error {
 type profileGroupResourceType struct {
 	resourceType *v2.ResourceType
 	client       *profileGroupClient
-	falcon       *fClient.CrowdStrikeAPISpecification
 }
 
 func (p *profileGroupResourceType) ResourceType(_ context.Context) *v2.ResourceType {
@@ -216,7 +213,7 @@ func profileGroupResource(group *profileGroupDetails) (*v2.Resource, error) {
 func (p *profileGroupResourceType) List(ctx context.Context, _ *v2.ResourceId, opts rs.SyncOpAttrs) ([]*v2.Resource, *rs.SyncOpResults, error) {
 	bag, offset, err := parsePageToken(opts.PageToken.Token, &v2.ResourceId{ResourceType: resourceTypeProfileGroup.Id})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("baton-crowdstrike: profile group list: %w", err)
 	}
 
 	ids, idsRL, err := p.client.listIDs(ctx, offset, ResourcesPageSize)
@@ -255,7 +252,7 @@ func (p *profileGroupResourceType) List(ctx context.Context, _ *v2.ResourceId, o
 
 	nextPage, err := handleNextPage(bag, next)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("baton-crowdstrike: profile group list: %w", err)
 	}
 
 	return rv, &rs.SyncOpResults{NextPageToken: nextPage, Annotations: annos}, nil
@@ -265,6 +262,8 @@ func (p *profileGroupResourceType) Entitlements(_ context.Context, _ *v2.Resourc
 	return nil, nil, nil
 }
 
+// StaticEntitlements leaves the display name empty so the SDK fills in each
+// group's own name (pkg/sync/ledger_static_materialization.go).
 func (p *profileGroupResourceType) StaticEntitlements(_ context.Context, _ rs.SyncOpAttrs) ([]*v2.Entitlement, *rs.SyncOpResults, error) {
 	return []*v2.Entitlement{
 		ent.NewAssignmentEntitlement(
@@ -279,6 +278,9 @@ func (p *profileGroupResourceType) StaticEntitlements(_ context.Context, _ rs.Sy
 func (p *profileGroupResourceType) Grants(ctx context.Context, resource *v2.Resource, _ rs.SyncOpAttrs) ([]*v2.Grant, *rs.SyncOpResults, error) {
 	members, rl, err := p.client.getMembers(ctx, resource.Id.Resource)
 	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil, nil, fmt.Errorf("baton-crowdstrike: profile group grants: profile group %s no longer exists: %w", resource.Id.Resource, err)
+		}
 		return nil, nil, syncReadError(err, "profile group grants: failed to read group members")
 	}
 
@@ -302,7 +304,7 @@ func (p *profileGroupResourceType) Grant(ctx context.Context, principal *v2.Reso
 			zap.String("principal_type", principal.Id.ResourceType),
 		)
 
-		return nil, uhttp.WrapErrors(codes.InvalidArgument, "only users can be granted profile group membership")
+		return nil, uhttp.WrapErrors(codes.InvalidArgument, "baton-crowdstrike: grant: only users can be granted profile group membership")
 	}
 
 	return p.setMembership(ctx, principal.Id.Resource, entitlement.Resource.Id.Resource, true)
@@ -317,7 +319,7 @@ func (p *profileGroupResourceType) Revoke(ctx context.Context, g *v2.Grant) (ann
 			zap.String("principal_type", principal.Id.ResourceType),
 		)
 
-		return nil, uhttp.WrapErrors(codes.InvalidArgument, "only users can have profile group membership revoked")
+		return nil, uhttp.WrapErrors(codes.InvalidArgument, "baton-crowdstrike: revoke: only users can have profile group membership revoked")
 	}
 
 	return p.setMembership(ctx, principal.Id.Resource, g.Entitlement.Resource.Id.Resource, false)
@@ -351,12 +353,7 @@ func (p *profileGroupResourceType) setMembership(ctx context.Context, userUUID, 
 		return annos, nil
 	}
 
-	cid, err := userCID(ctx, p.falcon, userUUID)
-	if err != nil {
-		return nil, wrapCrowdStrikeError(err, fmt.Sprintf("crowdstrike-connector %s: failed to resolve customer id", verb))
-	}
-
-	actionRL, err := p.client.changeMembership(ctx, action, groupID, cid, userUUID)
+	actionRL, err := p.client.changeMembership(ctx, action, groupID, userUUID)
 	if err != nil {
 		return nil, classifyProfileGroupError(err, fmt.Sprintf("%s: failed to change profile group membership", verb))
 	}
@@ -378,10 +375,9 @@ func (p *profileGroupResourceType) setMembership(ctx context.Context, userUUID, 
 	return WithRateLimitAnnotations(rl), nil
 }
 
-func profileGroupBuilder(falcon *fClient.CrowdStrikeAPISpecification, httpClient *uhttp.BaseHttpClient, host string) *profileGroupResourceType {
+func profileGroupBuilder(httpClient *uhttp.BaseHttpClient, host string) *profileGroupResourceType {
 	return &profileGroupResourceType{
 		resourceType: resourceTypeProfileGroup,
 		client:       &profileGroupClient{httpClient: httpClient, host: host},
-		falcon:       falcon,
 	}
 }
