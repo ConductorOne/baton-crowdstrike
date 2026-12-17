@@ -16,15 +16,17 @@
    This connector syncs:
    - Users (Falcon console users, identified by uuid; uid is the login/email)
    - Roles (Falcon roles such as `falcon_administrator`, `falcon_analyst`, `falcon_read_only`)
+   - Profile Groups (`profile_group`, opt-in — Falcon profile groups that bundle roles scoped to host groups; members are users)
    - Identity Risk Scores (`security_insight`, from Falcon Identity Protection — opt-in, disabled by default)
 
 2. **Can the connector provision any resources? If so, which ones?**
    The connector can provision:
    - Users via `CreateAccount` (`POST /user-management/entities/users/v1`) and `Delete` (`DELETE /user-management/entities/users/v1?user_uuid={uuid}`)
    - Role membership via Grant and Revoke (`POST /user-management/entities/user-role-actions/v1` with `action: grant` / `action: revoke`)
+   - Profile group membership via Grant and Revoke (`POST /user-management/entities/group-users-actions/v1` with `action_name=add_users` / `remove_users` and the `user_uuid` action parameter); the connector re-reads the members after each change and fails if the user's membership did not change
    - A user's first/last name via the `update_user` (global) and `update_profile` (resource-scoped) connector actions (`PATCH /user-management/entities/users/v1?user_uuid={uuid}`)
 
-   > **Note:** Roles and Identity Risk Scores are synced read-only — they are not provisionable. CrowdStrike's REST API has no disable/deactivate flag, so `Delete` is a hard delete and deleting an already-deleted user is treated as success.
+   > **Note:** Identity Risk Scores are synced read-only. Role and profile group resources cannot be created or deleted by the connector; only their membership is provisionable. CrowdStrike's REST API has no disable/deactivate flag, so `Delete` is a hard delete and deleting an already-deleted user is treated as success.
 
 ---
 
@@ -76,6 +78,15 @@
 - **Grants**: Role memberships the user holds, emitted from the user builder (`GET /user-management/combined/user-roles/v1`).
 - **Provisioning**: `CreateAccount` (passwordless; CrowdStrike sends an activation email) and `Delete` (hard delete).
 - **Actions**: `update_user` (global) and `update_profile` (resource-scoped) update first/last name.
+
+### Profile Groups
+
+- **Resource type ID**: `profile_group` (C1 opt-in)
+- **Traits**: Group trait with profile (profile_group_id, profile_group_name, description, and comma-separated role_ids, host_group_ids, user_group_ids).
+- **Entitlements**: `member` assignment entitlement, grantable to `user`.
+- **Grants**: One per member user (`POST /user-management/entities/group-users/GET/v1`).
+- **Provisioning**: Grant / Revoke add or remove the user. An existing member on Grant, or a non-member on Revoke, is reported as already granted / already revoked. CrowdStrike disables profile groups on a CID where SCIM is in production mode, and rejects membership changes when SCIM enforcement is on.
+- **Listing**: `GET /user-management/queries/groups/v1` and `POST /user-management/entities/groups/GET/v1`.
 
 ### Roles
 

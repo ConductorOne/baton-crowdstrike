@@ -2,7 +2,7 @@
 
 # `baton-crowdstrike` [![Go Reference](https://pkg.go.dev/badge/github.com/conductorone/baton-crowdstrike.svg)](https://pkg.go.dev/github.com/conductorone/baton-crowdstrike) ![verify](https://github.com/conductorone/baton-crowdstrike/actions/workflows/verify.yaml/badge.svg)
 
-`baton-crowdstrike` is a connector for CrowdStrike built using the [Baton SDK](https://github.com/conductorone/baton-sdk). It works with the CrowdStrike Falcon API to sync users, roles, identity risk scores, and shadow MCP servers, with provisioning support for account creation/deletion, role membership, and user profile updates.
+`baton-crowdstrike` is a connector for CrowdStrike built using the [Baton SDK](https://github.com/conductorone/baton-sdk). It works with the CrowdStrike Falcon API to sync users, roles, profile groups, identity risk scores, and shadow MCP servers, with provisioning support for account creation/deletion, role membership, profile group membership, and user profile updates.
 
 Check out [Baton](https://github.com/conductorone/baton-sdk) to learn more about the project in general.
 
@@ -12,10 +12,10 @@ The connector requires a **client ID and secret** to exchange for an access toke
 
 ## Required API Scopes
 
-| Scope                                  | Required          | Description                                          |
-| -------------------------------------- | ----------------- | ---------------------------------------------------- |
-| **User Management: Read**              | Yes               | Sync users and roles                                 |
-| **User Management: Write**             | For provisioning  | Create/delete users, grant/revoke roles, update name |
+| Scope                                  | Required          | Description                                                                       |
+| -------------------------------------- | ----------------- | --------------------------------------------------------------------------------- |
+| **User Management: Read**              | Yes               | Sync users, roles, and profile groups                                             |
+| **User Management: Write**             | For provisioning  | Create/delete users, grant/revoke roles and profile group membership, update name |
 | **Identity Protection Entities: Read** | For risk scores   | Sync identity risk scores (opt-in `security_insight`)|
 | **Identity Protection GraphQL: Write** | For risk scores   | Required by CrowdStrike to fetch risk score data     |
 | **Alerts: Read**                       | For shadow MCP    | Read EDR detections to discover shadow MCP servers and their endpoint users (`mcp_server`, `endpoint_user`) |
@@ -66,6 +66,7 @@ baton resources
 
 - **Users** (`user`) — Falcon console users; `uuid` is the stable resource ID and `uid` is the login/email
 - **Roles** (`role`) — Falcon roles (e.g. `falcon_administrator`, `falcon_analyst`, `falcon_read_only`) with a `member` assignment entitlement
+- **Profile Groups** (`profile_group`) — Falcon profile groups, which bundle roles scoped to host groups; each has a `member` assignment entitlement granted to users (C1 opt-in capability)
 - **Identity Risk Scores** (`security_insight`) — Falcon Identity Protection risk scores (C1 opt-in capability)
 - **Shadow MCP Servers** (`mcp_server`) — unsanctioned [Model Context Protocol](https://modelcontextprotocol.io) servers observed running on endpoints via EDR detections, correlated to the identity that ran them (C1 opt-in capability; enable together with `endpoint_user` so runner grants resolve)
 - **Endpoint Users** (`endpoint_user`) — the endpoint OS users that ran a shadow MCP server, modeled as app accounts; each holds the `runner` grant on the servers it ran and is matched to a ConductorOne identity by email (or assigned manually) (C1 opt-in capability; enable together with `mcp_server`)
@@ -75,6 +76,7 @@ baton resources
 | -------------------- | ---- | -------------------------------------------------- |
 | Users                | Yes  | Yes (create / delete, and update first/last name)  |
 | Roles                | Yes  | Yes (Grant / Revoke role membership)               |
+| Profile Groups       | Yes (opt-in) | Yes (Grant / Revoke group membership)              |
 | Shadow MCP Servers   | Yes (opt-in) | No                                                 |
 | Endpoint Users       | Yes (opt-in) | No                                                 |
 | AI Coding Tools      | Yes (opt-in) | No                                                 |
