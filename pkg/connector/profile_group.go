@@ -114,6 +114,10 @@ func (c *profileGroupClient) getDetails(ctx context.Context, ids []string) ([]pr
 	return out.Resources, rl, nil
 }
 
+// getMembers calls POST /user-management/entities/group-users/GET/v1, which
+// returns every member in one response. A 404 whose error names the group id
+// means the group was deleted; a missing scope is a 403, so any other 404 is
+// returned as Unknown.
 func (c *profileGroupClient) getMembers(ctx context.Context, groupID string) ([]string, RateLimitInfo, error) {
 	var out profileGroupMembersResponse
 	errBody := &crowdStrikeErrorBody{}
