@@ -10,6 +10,23 @@ import (
 	"google.golang.org/grpc/codes"
 )
 
+// crowdStrikeErrorBody decodes the errors envelope of a CrowdStrike REST
+// response for uhttp.WithErrorResponse.
+type crowdStrikeErrorBody struct {
+	Errors []*models.MsaAPIError `json:"errors"`
+}
+
+func (e *crowdStrikeErrorBody) Message() string {
+	msgs := make([]string, 0, len(e.Errors))
+	for _, apiErr := range e.Errors {
+		if apiErr != nil && apiErr.Message != nil {
+			msgs = append(msgs, *apiErr.Message)
+		}
+	}
+
+	return strings.Join(msgs, "; ")
+}
+
 // wrapCrowdStrikeError maps CrowdStrike gofalcon errors into Baton-friendly
 // gRPC codes, falling back to message inspection when the SDK hides status data.
 func wrapCrowdStrikeError(err error, operation string) error {

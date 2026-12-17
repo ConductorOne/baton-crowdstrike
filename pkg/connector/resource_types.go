@@ -46,6 +46,21 @@ var (
 			),
 		),
 	}
+	resourceTypeProfileGroup = &v2.ResourceType{
+		Id:          "profile_group",
+		DisplayName: "Profile Group",
+		Traits: []v2.ResourceType_Trait{
+			v2.ResourceType_TRAIT_GROUP,
+		},
+		Annotations: annotations.New(
+			&v2.OptInRequired{},
+			&v2.SkipEntitlements{},
+			capabilityPermissions(
+				"User Management: Read",
+				"User Management: Write",
+			),
+		),
+	}
 	resourceTypeSecurityInsight = &v2.ResourceType{
 		Id:          "security_insight",
 		DisplayName: "Identity Risk Score",
