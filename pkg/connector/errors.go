@@ -27,6 +27,17 @@ func (e *crowdStrikeErrorBody) Message() string {
 	return strings.Join(msgs, "; ")
 }
 
+// namesID reports whether one of the errors is about the given entity id.
+func (e *crowdStrikeErrorBody) namesID(id string) bool {
+	for _, apiErr := range e.Errors {
+		if apiErr != nil && apiErr.ID == id {
+			return true
+		}
+	}
+
+	return false
+}
+
 // wrapCrowdStrikeError maps CrowdStrike gofalcon errors into Baton-friendly
 // gRPC codes, falling back to message inspection when the SDK hides status data.
 func wrapCrowdStrikeError(err error, operation string) error {

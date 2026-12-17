@@ -60,6 +60,10 @@ type profileGroupClient struct {
 }
 
 func (c *profileGroupClient) do(ctx context.Context, method, path string, query url.Values, body any, out any) (RateLimitInfo, error) {
+	return c.doWithErrorBody(ctx, method, path, query, body, out, &crowdStrikeErrorBody{})
+}
+
+func (c *profileGroupClient) doWithErrorBody(ctx context.Context, method, path string, query url.Values, body any, out any, errBody *crowdStrikeErrorBody) (RateLimitInfo, error) {
 	u := url.URL{Scheme: "https", Host: c.host, Path: path, RawQuery: query.Encode()}
 
 	reqOpts := []uhttp.RequestOption{uhttp.WithAcceptJSONHeader()}
@@ -72,7 +76,7 @@ func (c *profileGroupClient) do(ctx context.Context, method, path string, query 
 		return RateLimitInfo{}, fmt.Errorf("failed to build request for %s: %w", path, err)
 	}
 
-	doOpts := []uhttp.DoOption{uhttp.WithErrorResponse(&crowdStrikeErrorBody{})}
+	doOpts := []uhttp.DoOption{uhttp.WithErrorResponse(errBody)}
 	if out != nil {
 		doOpts = append(doOpts, uhttp.WithJSONResponse(out))
 	}
@@ -112,8 +116,12 @@ func (c *profileGroupClient) getDetails(ctx context.Context, ids []string) ([]pr
 
 func (c *profileGroupClient) getMembers(ctx context.Context, groupID string) ([]string, RateLimitInfo, error) {
 	var out profileGroupMembersResponse
-	rl, err := c.do(ctx, http.MethodPost, "/user-management/entities/group-users/GET/v1", nil, &models.MsaspecIdsRequest{Ids: []string{groupID}}, &out)
+	errBody := &crowdStrikeErrorBody{}
+	rl, err := c.doWithErrorBody(ctx, http.MethodPost, "/user-management/entities/group-users/GET/v1", nil, &models.MsaspecIdsRequest{Ids: []string{groupID}}, &out, errBody)
 	if err != nil {
+		if status.Code(err) == codes.NotFound && !errBody.namesID(groupID) {
+			return nil, rl, uhttp.WrapErrors(codes.Unknown, fmt.Sprintf("unexpected 404 reading members of profile group %s", groupID), err)
+		}
 		return nil, rl, err
 	}
 
