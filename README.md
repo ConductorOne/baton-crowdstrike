@@ -66,7 +66,7 @@ baton resources
 
 - **Users** (`user`) — Falcon console users; `uuid` is the stable resource ID and `uid` is the login/email
 - **Roles** (`role`) — Falcon roles (e.g. `falcon_administrator`, `falcon_analyst`, `falcon_read_only`) with a `member` assignment entitlement
-- **Profile Groups** (`profile_group`) — Falcon profile groups, which bundle roles scoped to host groups; each has a `member` assignment entitlement granted to users (C1 opt-in capability)
+- **Profile Groups** (`profile_group`) — Falcon profile groups, which give their members a set of roles and host groups; each has a `member` assignment entitlement granted to users (C1 opt-in capability). Membership affects access only when **Profile groups** is turned on in the Falcon console, a setting that applies to every user in the CID (see [Set up profile groups](docs/connector.mdx#set-up-profile-groups))
 - **Identity Risk Scores** (`security_insight`) — Falcon Identity Protection risk scores (C1 opt-in capability)
 - **Shadow MCP Servers** (`mcp_server`) — unsanctioned [Model Context Protocol](https://modelcontextprotocol.io) servers observed running on endpoints via EDR detections, correlated to the identity that ran them (C1 opt-in capability; enable together with `endpoint_user` so runner grants resolve)
 - **Endpoint Users** (`endpoint_user`) — the endpoint OS users that ran a shadow MCP server, modeled as app accounts; each holds the `runner` grant on the servers it ran and is matched to a ConductorOne identity by email (or assigned manually) (C1 opt-in capability; enable together with `mcp_server`)

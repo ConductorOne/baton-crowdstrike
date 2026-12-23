@@ -16,7 +16,7 @@
    This connector syncs:
    - Users (Falcon console users, identified by uuid; uid is the login/email)
    - Roles (Falcon roles such as `falcon_administrator`, `falcon_analyst`, `falcon_read_only`)
-   - Profile Groups (`profile_group`, opt-in — Falcon profile groups that bundle roles scoped to host groups; members are users)
+   - Profile Groups (`profile_group`, opt-in — Falcon profile groups that give their members a set of roles and host groups; members are users)
    - Identity Risk Scores (`security_insight`, from Falcon Identity Protection — opt-in, disabled by default)
 
 2. **Can the connector provision any resources? If so, which ones?**
@@ -86,6 +86,8 @@
 - **Entitlements**: `member` assignment entitlement, grantable to `user`.
 - **Grants**: One per member user (`POST /user-management/entities/group-users/GET/v1`).
 - **Provisioning**: Grant / Revoke add or remove the user. An existing member on Grant, or a non-member on Revoke, is reported as already granted / already revoked. CrowdStrike disables profile groups on a CID where SCIM is in production mode, and rejects membership changes when SCIM enforcement is on.
+- **Falcon setting**: Membership affects access only when **Profile groups** is on in **Support and resources** > **General settings** > **Security** > **User management**. While it is off, Grant and Revoke still succeed. When it is on, every user in the CID gets roles and host groups from profile groups instead of individual settings, and a user whose profile groups grant no roles has only Falcon Console Guest. Set up profile groups for all users, including administrators, before turning it on.
+- **Not covered**: Host groups assigned directly to a user in the Falcon console are not synced or provisioned.
 - **Listing**: `GET /user-management/queries/groups/v1` and `POST /user-management/entities/groups/GET/v1`.
 
 ### Roles
