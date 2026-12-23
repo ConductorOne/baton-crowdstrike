@@ -40,6 +40,10 @@ Follow these steps if you want users to request CrowdStrike profile groups in C1
 
 <Warning>
 **Turning on profile groups affects every user in the CID.** Falcon then takes each user's roles and host groups from their profile groups instead of their individual settings. A user whose profile groups grant no roles has only the **Falcon Console Guest** role.
+
+Before you turn it on, record each user's current roles and host groups. CrowdStrike does not document how to turn this setting off, or whether individual roles and host groups return afterward.
+
+According to CrowdStrike, while the setting is on, roles assigned directly to a user do not determine their access. C1 assigns **Roles** entitlements directly to users, so manage access through profile group membership instead.
 </Warning>
 
 <Steps>
