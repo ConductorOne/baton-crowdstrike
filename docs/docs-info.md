@@ -55,12 +55,12 @@
 
    - **Does the credential need any specific scopes or permissions?**
      CrowdStrike uses an API-scope model (not OAuth scopes). The API client needs:
-     - **User Management: Read** — required to sync users and roles.
-     - **User Management: Write** — required to provision users and role membership.
+     - **User Management: Read** — required to sync users, roles, and profile groups.
+     - **User Management: Write** — required to provision users, role membership, and profile group membership.
      - **Identity Protection Entities: Read** + **Identity Protection GraphQL: Write** — required only for the opt-in `security_insight` resource type.
 
    - **Is the list of scopes or permissions different to sync (read) versus provision (read-write)?**
-     Yes. **User Management: Read** is enough to sync users and roles. **User Management: Write** is additionally required to provision (create/delete users, grant/revoke roles, update profiles).
+     Yes. **User Management: Read** is enough to sync users, roles, and profile groups. **User Management: Write** is additionally required to provision (create/delete users, grant/revoke roles and profile group membership, update profiles).
 
    - **What level of access or permissions does the user need in order to create the credentials?**
      The user creating the API client must hold the **Falcon Administrator** role.
@@ -138,6 +138,10 @@ CrowdStrike's official API reference is gated behind the Falcon console (**Suppo
 - `GET /user-management/entities/roles/v1?ids={id}` — Retrieve role details.
 - `GET /user-management/combined/user-roles/v1?user_uuid={uuid}` — List the roles a user holds (user grants).
 - `POST /user-management/entities/user-role-actions/v1` — Grant or revoke role membership for a user (request body: `action` = `grant`/`revoke`, `cid`, `uuid`, `role_ids`). Grant and revoke share this single endpoint, in the same `user-management` API family as the read above, which keeps writes and reads consistent.
+- `GET /user-management/queries/groups/v1` — List profile group IDs (offset/limit pagination).
+- `POST /user-management/entities/groups/GET/v1` — Retrieve profile group details for a batch of IDs.
+- `POST /user-management/entities/group-users/GET/v1` — List the members of a profile group.
+- `POST /user-management/entities/group-users-actions/v1` — Add or remove a profile group member (`action_name` = `add_users`/`remove_users`).
 
 **Identity Protection** ([Identity Protection](https://www.falconpy.io/Service-Collections/Identity-Protection.html), opt-in):
 
@@ -150,6 +154,8 @@ CrowdStrike's official API reference is gated behind the Falcon console (**Suppo
 - Users (`/user-management/queries/users/v1`): offset/limit pagination; the connector pages UUIDs, then batch-retrieves details.
 - User roles (`/user-management/combined/user-roles/v1`): offset/limit pagination.
 - Roles (`/user-management/queries/roles/v1`): no pagination — all role IDs are returned in a single response, then details are fetched by IDs.
+- Profile groups (`/user-management/queries/groups/v1`): offset/limit pagination; the connector pages IDs, then batch-retrieves details.
+- Profile group members (`/user-management/entities/group-users/GET/v1`): no pagination — all members are returned in a single response.
 
 ---
 

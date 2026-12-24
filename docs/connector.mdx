@@ -19,7 +19,7 @@ sidebarTitle: "CrowdStrike"
 | AI coding tools (opt-in) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | |
 
 <Note>
-**Account entitlements.** Accounts carry no entitlements of their own — a user's access is expressed as grants against Roles. When Roles are excluded from the sync, the connector skips the account grant pass as well, since the roles those grants point at wouldn't be present.
+**Account entitlements.** Accounts carry no entitlements of their own — a user's access is expressed as grants against Roles and, when enabled, Profile groups. When Roles are excluded from the sync, the connector skips the account grant pass as well, since the roles those grants point at wouldn't be present.
 </Note>
 
 **Profile groups.** A CrowdStrike profile group gives its members a set of roles and host groups. C1 syncs each group with a `member` entitlement, and granting or revoking it adds or removes the user from the group. See [Set up profile groups](#set-up-profile-groups) for the setup steps and limitations.
@@ -92,7 +92,7 @@ A user with the **Falcon Administrator** role in CrowdStrike must perform this t
   </Step>
   <Step>
   In the **API SCOPES** section of the page, select the appropriate **User management** scopes:
-    - **Read** and **Write** to sync access data and provision CrowdStrike roles
+    - **Read** and **Write** to sync access data and provision CrowdStrike roles and profile group membership
     - **Read** to sync access data
   </Step>
   <Step>
