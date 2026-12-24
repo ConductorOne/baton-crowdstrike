@@ -169,15 +169,6 @@ func classifyProfileGroupError(err error, operation string) error {
 	}
 }
 
-// syncReadError keeps a 404 on a sync read from reaching the SDK as NotFound,
-// which it would treat as an empty result.
-func syncReadError(err error, operation string) error {
-	if status.Code(err) == codes.NotFound {
-		return uhttp.WrapErrors(codes.PermissionDenied, fmt.Sprintf("baton-crowdstrike: %s", operation), err)
-	}
-	return fmt.Errorf("baton-crowdstrike: %s: %w", operation, err)
-}
-
 type profileGroupResourceType struct {
 	resourceType *v2.ResourceType
 	client       *profileGroupClient
@@ -230,7 +221,7 @@ func (p *profileGroupResourceType) List(ctx context.Context, _ *v2.ResourceId, o
 
 	ids, idsRL, err := p.client.listIDs(ctx, offset, ResourcesPageSize)
 	if err != nil {
-		return nil, nil, syncReadError(err, "profile group list: failed to query group ids")
+		return nil, nil, fmt.Errorf("baton-crowdstrike: profile group list: failed to query group ids: %w", err)
 	}
 
 	if len(ids.Resources) == 0 {
@@ -239,7 +230,7 @@ func (p *profileGroupResourceType) List(ctx context.Context, _ *v2.ResourceId, o
 
 	details, detailsRL, err := p.client.getDetails(ctx, ids.Resources)
 	if err != nil {
-		return nil, nil, syncReadError(err, "profile group list: failed to retrieve group details")
+		return nil, nil, fmt.Errorf("baton-crowdstrike: profile group list: failed to retrieve group details: %w", err)
 	}
 
 	rv := make([]*v2.Resource, 0, len(details))
@@ -293,7 +284,7 @@ func (p *profileGroupResourceType) Grants(ctx context.Context, resource *v2.Reso
 		if status.Code(err) == codes.NotFound {
 			return nil, nil, fmt.Errorf("baton-crowdstrike: profile group grants: profile group %s no longer exists: %w", resource.Id.Resource, err)
 		}
-		return nil, nil, syncReadError(err, "profile group grants: failed to read group members")
+		return nil, nil, fmt.Errorf("baton-crowdstrike: profile group grants: failed to read group members: %w", err)
 	}
 
 	rv := make([]*v2.Grant, 0, len(members))
