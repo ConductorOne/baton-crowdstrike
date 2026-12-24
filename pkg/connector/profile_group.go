@@ -251,7 +251,7 @@ func (p *profileGroupResourceType) List(ctx context.Context, _ *v2.ResourceId, o
 		rv = append(rv, r)
 	}
 
-	annos := WithRateLimitAnnotations(idsRL, detailsRL)
+	annos := WithRateLimitAnnotations(worseRateLimit(idsRL, detailsRL))
 
 	next := offset + int64(len(ids.Resources))
 	lastPage := int64(len(ids.Resources)) < ResourcesPageSize
