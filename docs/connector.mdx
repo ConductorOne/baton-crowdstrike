@@ -12,14 +12,17 @@ sidebarTitle: "CrowdStrike"
 | :--- | :--- | :--- |
 | Accounts | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Roles | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
+| Profile groups (opt-in) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> |
 | Insights | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | |
 | Shadow MCP servers (opt-in) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | |
 | Endpoint users (opt-in) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | |
 | AI coding tools (opt-in) | <Icon icon="square-check" iconType="solid"  color="#c937ae"/> | |
 
 <Note>
-**Account entitlements.** Accounts carry no entitlements of their own — a user's access is expressed as grants against Roles. When Roles are excluded from the sync, the connector skips the account grant pass as well, since the roles those grants point at wouldn't be present.
+**Account entitlements.** Accounts carry no entitlements of their own — a user's access is expressed as grants against Roles and, when enabled, Profile groups. When Roles are excluded from the sync, the connector skips the account grant pass as well, since the roles those grants point at wouldn't be present.
 </Note>
+
+**Profile groups.** A CrowdStrike profile group gives its members a set of roles and host groups. C1 syncs each group with a `member` entitlement, and granting or revoking it adds or removes the user from the group. See [Set up profile groups](#set-up-profile-groups) for the setup steps and limitations.
 
 ### Connector actions
 
@@ -30,6 +33,42 @@ sidebarTitle: "CrowdStrike"
 **Additional functionality:**
 
 The CrowdStrike connector supports [external insights](/product/admin/external-insights) when your organization has a Falcon Identity Protection license. See [Enable risk score ingestion](#enable-risk-score-ingestion) and [Surface identity password risk](#surface-identity-password-risk) for setup instructions.
+
+## Set up profile groups
+
+Follow these steps if you want users to request CrowdStrike profile groups in C1.
+
+<Warning>
+**Turning on profile groups affects every user in the CID.** Falcon then takes each user's roles and host groups from their profile groups instead of their individual settings. A user whose profile groups grant no roles has only the **Falcon Console Guest** role.
+
+Before you turn it on, record each user's current roles and host groups. CrowdStrike does not document how to turn this setting off, or whether individual roles and host groups return afterward.
+
+According to CrowdStrike, while the setting is on, roles assigned directly to a user do not determine their access. C1 assigns **Roles** entitlements directly to users, so manage access through profile group membership instead.
+</Warning>
+
+<Steps>
+  <Step>
+  In the Falcon console, go to **Host setup and management** > **Falcon users** > **User management** > **Profile groups** and create the profile groups, each with its roles and host groups. Cover all of your users, including administrators.
+  </Step>
+  <Step>
+  Go to **Support and resources** > **General settings** > **Security** > **User management** and turn on **Profile groups**. While this setting is off, C1 can still add and remove members, but membership does not change what users can access.
+  </Step>
+  <Step>
+  In C1, enable the **Profile Group** capability on the connector, then save and re-sync.
+  </Step>
+  <Step>
+  Add each group's `member` entitlement to the access profiles that users request.
+  </Step>
+</Steps>
+
+Profile groups use the **User Management: Read** scope to sync and the **User Management: Write** scope to grant and revoke membership.
+
+**Limitations:**
+
+- C1 manages membership only. Create and edit profile groups, their roles, and their host groups in Falcon.
+- C1 does not sync or provision host groups assigned directly to a user in Falcon.
+- CrowdStrike disables profile groups, and rejects membership changes, on a CID where SCIM provisioning is enforced.
+- If CrowdStrike does not apply a change, C1 reports the error `CrowdStrike accepted the request but user <user ID> membership in profile group <group ID> did not change`.
 
 ## Gather CrowdStrike credentials
 
@@ -53,7 +92,7 @@ A user with the **Falcon Administrator** role in CrowdStrike must perform this t
   </Step>
   <Step>
   In the **API SCOPES** section of the page, select the appropriate **User management** scopes:
-    - **Read** and **Write** to sync access data and provision CrowdStrike roles
+    - **Read** and **Write** to sync access data and provision CrowdStrike roles and profile group membership
     - **Read** to sync access data
   </Step>
   <Step>

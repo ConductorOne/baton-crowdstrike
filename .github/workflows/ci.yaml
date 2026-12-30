@@ -13,7 +13,7 @@ jobs:
       BATON_CROWDSTRIKE_CLIENT_ID: ${{ vars.CROWDSTRIKE_CLIENT_ID }}
       BATON_CROWDSTRIKE_CLIENT_SECRET: ${{ secrets.CROWDSTRIKE_CLIENT_SECRET }}
       BATON_REGION: ${{ vars.REGION }}
-      BATON_SYNC_RESOURCE_TYPES: user,role
+      BATON_SYNC_RESOURCE_TYPES: user,role,profile_group
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -34,6 +34,13 @@ jobs:
         with:
           connector: ./baton-crowdstrike
           baton-entitlement: ${{ vars.CI_ROLE_ENTITLEMENT }}
+          baton-principal: ${{ vars.CI_ROLE_PRINCIPAL }}
+          baton-principal-type: user
+      - name: Grant/Revoke profile group membership
+        uses: ConductorOne/github-workflows/actions/sync-test@v4
+        with:
+          connector: ./baton-crowdstrike
+          baton-entitlement: ${{ vars.CI_PROFILE_GROUP_ENTITLEMENT }}
           baton-principal: ${{ vars.CI_ROLE_PRINCIPAL }}
           baton-principal-type: user
       - name: Account provisioning (create + delete user)
